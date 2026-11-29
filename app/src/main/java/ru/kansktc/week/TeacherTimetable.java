@@ -97,10 +97,13 @@ final class TeacherTimetable {
                 JSONArray variants = slots.optJSONArray(s);
                 if (variants == null) continue;
                 String original = null;
+                Set<String> previousRooms = new LinkedHashSet<>();
                 for (int n = 0; n < variants.length(); n++) {
                     JSONObject lesson = variants.optJSONObject(n);
                     if (lesson != null && lesson.optInt("cancel") == 1 && !lesson.isNull("discipline")) {
                         original = lesson.optString("discipline");
+                        String room = ScheduleStore.room(lesson);
+                        if (!room.isEmpty()) previousRooms.add(room);
                     }
                 }
                 for (int n = 0; n < variants.length(); n++) {
@@ -111,7 +114,10 @@ final class TeacherTimetable {
                     JSONObject item = new JSONObject(lesson.toString());
                     item.put("date", day.optString("date"));
                     item.put("groupName", group.optString("name"));
-                    if (original != null && !original.isEmpty()) item.put("replacementOf", original);
+                    if (original != null && !original.isEmpty()) {
+                        item.put("replacementOf", original);
+                        item.put("previousRooms", android.text.TextUtils.join(", ", previousRooms));
+                    }
                     active.add(item);
                 }
             }

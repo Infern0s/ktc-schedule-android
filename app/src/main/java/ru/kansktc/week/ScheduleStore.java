@@ -19,6 +19,10 @@ final class ScheduleStore {
         return context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE);
     }
 
+    static String room(JSONObject lesson) {
+        return lesson.isNull("classroom") ? "" : lesson.optString("classroom").trim();
+    }
+
     static String date(Date date) {
         SimpleDateFormat format = new SimpleDateFormat("yyyy.MM.dd", Locale.ROOT);
         format.setTimeZone(ZONE);

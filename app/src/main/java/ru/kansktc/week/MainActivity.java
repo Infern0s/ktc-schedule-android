@@ -938,7 +938,8 @@ public class MainActivity extends Activity {
                     results.addView(title);
                     previous = day;
                 }
-                addCard(results, item, day, item.optString("replacementOf", null), false);
+                addCard(results, item, day, item.optString("replacementOf", null),
+                    item.optString("previousRooms"), false);
             }
         } else {
             results.addView(label("На этой неделе пар не найдено", 17, ink, true));
@@ -1197,12 +1198,15 @@ public class MainActivity extends Activity {
             List<JSONObject> active = new ArrayList<>();
             List<JSONObject> cancelled = new ArrayList<>();
             Set<String> originalSubjects = new LinkedHashSet<>();
+            Set<String> previousRooms = new LinkedHashSet<>();
             for (int j = 0; j < variants.length(); j++) {
                 JSONObject item = variants.optJSONObject(j);
                 if (item == null || item.isNull("discipline") || item.optString("discipline").isEmpty()) continue;
                 if (item.optInt("cancel") == 1) {
                     cancelled.add(item);
                     originalSubjects.add(item.optString("discipline"));
+                    String room = ScheduleStore.room(item);
+                    if (!room.isEmpty()) previousRooms.add(room);
                 } else {
                     active.add(item);
                 }
@@ -1211,12 +1215,14 @@ public class MainActivity extends Activity {
                 int weekNumber = item.optInt("week", -1);
                 boolean replacement = !cancelled.isEmpty() && (active.size() == 1
                     || (weekNumber > 0 && weekNumber == item.optInt("study_w")));
-                addCard(panel, item, dayDate, replacement ? android.text.TextUtils.join(" / ", originalSubjects) : null);
+                addCard(panel, item, dayDate,
+                    replacement ? android.text.TextUtils.join(" / ", originalSubjects) : null,
+                    replacement ? android.text.TextUtils.join(", ", previousRooms) : "", true);
                 count++;
             }
             if (active.isEmpty()) {
                 for (JSONObject item : cancelled) {
-                    addCard(panel, item, dayDate, null);
+                    addCard(panel, item, dayDate, null, "", true);
                     count++;
                 }
             }
@@ -1224,11 +1230,8 @@ public class MainActivity extends Activity {
         return count;
     }
 
-    private void addCard(LinearLayout panel, JSONObject item, String dayDate, String original) {
-        addCard(panel, item, dayDate, original, true);
-    }
-
-    private void addCard(LinearLayout panel, JSONObject item, String dayDate, String original, boolean highlight) {
+    private void addCard(LinearLayout panel, JSONObject item, String dayDate,
+                         String original, String previousRooms, boolean highlight) {
         LinearLayout card = column();
         card.setPadding(dp(15), dp(12), dp(15), dp(12));
         GradientDrawable background = new GradientDrawable();
@@ -1250,12 +1253,18 @@ public class MainActivity extends Activity {
         else if (item.optInt("cancel") == 1) addStatus(card, "Отмена", false);
         card.addView(label(item.optString("discipline"), 17, ink, true));
         String teacher = item.optString("lastname", "");
-        String room = item.optString("classroom", "");
+        String room = ScheduleStore.room(item);
         if (!room.isEmpty()) teacher += (teacher.isEmpty() ? "" : "  ·  ") + "Ауд. " + room;
         if (!teacher.isEmpty()) card.addView(label(teacher, 14, muted, false));
+        if (room.isEmpty() && original != null) {
+            card.addView(label("Аудитория замены не указана", 14, muted, false));
+            if (!previousRooms.isEmpty()) {
+                card.addView(label("Прежняя аудитория: " + previousRooms, 13, muted, false));
+            }
+        }
         String group = item.optString("groupName");
         if (!group.isEmpty()) card.addView(label(group, 14, accent, true));
-        if (original != null) {
+        if (original != null && !original.equals(item.optString("discipline"))) {
             TextView previous = label("Было: " + original, 13, muted, false);
             previous.setPadding(0, dp(7), 0, 0);
             card.addView(previous);
