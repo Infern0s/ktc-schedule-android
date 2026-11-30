@@ -222,12 +222,42 @@ public class MainActivity extends Activity {
     }
 
     private void offerUpdate(AppUpdates.Release release) {
-        new android.app.AlertDialog.Builder(this).setTitle("Доступна версия " + release.version)
-            .setMessage("Скачать обновление из GitHub и открыть установщик Android?")
-            .setNegativeButton("Позже", (dialog, which) -> getPreferences(MODE_PRIVATE).edit()
-                .putString("deferredUpdate", release.version).apply())
-            .setPositiveButton("Обновить", (dialog, which) -> downloadUpdate(release))
-            .show();
+        showUpdateDialog("Доступна версия " + release.version,
+            "Скачать обновление из GitHub и открыть установщик Android?",
+            "Обновить", () -> getPreferences(MODE_PRIVATE).edit()
+                .putString("deferredUpdate", release.version).apply(),
+            () -> downloadUpdate(release));
+    }
+
+    private void showUpdateDialog(String title, String message, String primaryLabel,
+                                  Runnable later, Runnable primary) {
+        android.app.Dialog dialog = new android.app.Dialog(this);
+        LinearLayout panel = column();
+        panel.setPadding(dp(18), dp(17), dp(18), dp(12));
+        panel.setBackground(panelShape(false));
+        panel.addView(label(title, 21, ink, true));
+        TextView details = label(message, 15, muted, false);
+        details.setPadding(0, dp(8), 0, dp(13));
+        panel.addView(details);
+        LinearLayout actions = new LinearLayout(this);
+        button(actions, "Позже", "Отложить обновление", () -> {
+            dialog.dismiss();
+            later.run();
+        });
+        Button confirm = button(actions, primaryLabel, primaryLabel, () -> {
+            dialog.dismiss();
+            primary.run();
+        });
+        confirm.setSelected(true);
+        panel.addView(actions);
+        dialog.setContentView(panel);
+        android.view.Window window = dialog.getWindow();
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        window.setDimAmount(0.45f);
+        dialog.show();
+        int width = Math.min(420, getResources().getConfiguration().screenWidthDp - 32);
+        window.setLayout(dp(width), -2);
     }
 
     private void downloadUpdate(AppUpdates.Release release) {
@@ -257,9 +287,9 @@ public class MainActivity extends Activity {
         try {
             if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
                 if (askPermission) {
-                    new android.app.AlertDialog.Builder(this).setTitle("Разрешение на установку")
-                        .setMessage("Android попросит разрешить «Парам КТК» открыть скачанное обновление.")
-                        .setNegativeButton("Позже", null).setPositiveButton("Открыть настройки", (dialog, which) -> {
+                    showUpdateDialog("Разрешение на установку",
+                        "Android попросит разрешить «Парам КТК» открыть скачанное обновление.",
+                        "Настройки", () -> {}, () -> {
                             installPermissionPending = true;
                             try {
                                 startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -268,7 +298,7 @@ public class MainActivity extends Activity {
                                 installPermissionPending = false;
                                 Toast.makeText(this, "Настройка установки недоступна", Toast.LENGTH_LONG).show();
                             }
-                        }).show();
+                        });
                 }
                 return;
             }
@@ -339,6 +369,7 @@ public class MainActivity extends Activity {
             Button item = new Button(this);
             item.setAllCaps(false);
             item.setText(labels[i]);
+            item.setSelected(availableUpdate != null && labels[i].equals(updateLabel));
             styleButton(item);
             item.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             item.setPadding(dp(16), 0, dp(16), 0);
