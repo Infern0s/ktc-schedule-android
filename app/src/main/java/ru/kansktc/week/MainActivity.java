@@ -24,6 +24,7 @@ import java.util.*;
 
 public class MainActivity extends Activity {
     private static final String BASE = "https://pro.kansk-tc.ru";
+    private static final String CONTACT_EMAIL = "paryktc.kansk241@yandex.ru";
     private String groupId;
     private String groupName;
     private View auxiliaryPage;
@@ -86,7 +87,7 @@ public class MainActivity extends Activity {
     private TextView week;
     private int generation;
     private boolean foreground;
-    private boolean checkingUpdate;
+    private boolean checkingUpdate, downloadingUpdate, installPermissionPending;
     private AppUpdates.Release availableUpdate;
     private boolean exactSettingsOpened;
     private boolean syncInFlight;
@@ -175,18 +176,20 @@ public class MainActivity extends Activity {
         LessonAlerts.refreshReminders(this);
         if (!groupId.isEmpty()) requestInitialNotifications();
         if (state != null && state.getBoolean("gradesVisible")) showTab(true);
+        installPermissionPending = state != null && state.getBoolean("installPermissionPending");
         if (state == null) checkForUpdates(false);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putLong("date", date.getTimeInMillis());
         state.putBoolean("gradesVisible", gradesVisible);
+        state.putBoolean("installPermissionPending", installPermissionPending);
         super.onSaveInstanceState(state);
     }
 
     private void checkForUpdates(boolean manual) {
-        if (checkingUpdate) {
-            if (manual) Toast.makeText(this, "Обновление уже проверяется", Toast.LENGTH_SHORT).show();
+        if (checkingUpdate || downloadingUpdate) {
+            if (manual) Toast.makeText(this, "Обновление уже проверяется или скачивается", Toast.LENGTH_SHORT).show();
             return;
         }
         if (manual && availableUpdate != null) {
@@ -221,10 +224,10 @@ public class MainActivity extends Activity {
 
     private void offerUpdate(AppUpdates.Release release) {
         showUpdateDialog("Доступна версия " + release.version,
-            "Открыть страницу новой версии на GitHub?",
-            "Открыть GitHub", () -> getPreferences(MODE_PRIVATE).edit()
+            "Скачать обновление из GitHub и открыть установщик Android?",
+            "Обновить", () -> getPreferences(MODE_PRIVATE).edit()
                 .putString("deferredUpdate", release.version).apply(),
-            () -> openRelease(release));
+            () -> downloadUpdate(release));
     }
 
     private void showUpdateDialog(String title, String message, String primaryLabel,
@@ -258,11 +261,54 @@ public class MainActivity extends Activity {
         window.setLayout(dp(width), -2);
     }
 
-    private void openRelease(AppUpdates.Release release) {
+    private void downloadUpdate(AppUpdates.Release release) {
+        if (downloadingUpdate) return;
+        downloadingUpdate = true;
+        Toast.makeText(this, "Скачиваю версию " + release.version + "…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                AppUpdates.download(getApplicationContext(), release);
+                runOnUiThread(() -> {
+                    downloadingUpdate = false;
+                    if (!isDestroyed() && !isFinishing()) openDownloadedUpdate(true);
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    downloadingUpdate = false;
+                    if (!isDestroyed() && !isFinishing()) {
+                        Toast.makeText(this, "Не удалось скачать или проверить APK", Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void openDownloadedUpdate(boolean askPermission) {
+        if (!AppUpdates.apk(this).isFile()) return;
         try {
-            startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(release.url)));
-        } catch (android.content.ActivityNotFoundException unavailable) {
-            Toast.makeText(this, "Не удалось открыть страницу релиза", Toast.LENGTH_LONG).show();
+            if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                if (askPermission) {
+                    showUpdateDialog("Разрешение на установку",
+                        "Android попросит разрешить «Парам КТК» открыть скачанное обновление.",
+                        "Настройки", () -> {}, () -> {
+                            installPermissionPending = true;
+                            try {
+                                startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName())));
+                            } catch (android.content.ActivityNotFoundException unavailable) {
+                                installPermissionPending = false;
+                                Toast.makeText(this, "Настройка установки недоступна", Toast.LENGTH_LONG).show();
+                            }
+                        });
+                }
+                return;
+            }
+            android.content.Intent install = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            install.setDataAndType(UpdateProvider.uri(this), UpdateProvider.MIME);
+            install.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(install);
+        } catch (android.content.ActivityNotFoundException | SecurityException error) {
+            Toast.makeText(this, "Не удалось открыть установщик Android", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -319,7 +365,8 @@ public class MainActivity extends Activity {
         }, () -> checkForUpdates(true), () -> {
             getPreferences(MODE_PRIVATE).edit().putBoolean("darkTheme", !dark).apply();
             recreate();
-        }, this::showSettings, () -> openContactForm("support.md"), () -> openContactForm("feedback.md")};
+        }, this::showSettings, () -> openContactPanel("Поддержка", "Пары КТК — поддержка"),
+            () -> openContactPanel("Отзывы", "Пары КТК — отзыв")};
         for (int i = 0; i < labels.length; i++) {
             Button item = new Button(this);
             item.setAllCaps(false);
@@ -377,13 +424,49 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void openContactForm(String template) {
-        Uri form = Uri.parse("https://github.com/Infern0s/ktc-schedule-android/issues/new")
-            .buildUpon().appendQueryParameter("template", template).build();
+    private void openContactPanel(String title, String subject) {
+        android.app.Dialog dialog = new android.app.Dialog(this);
+        LinearLayout panel = column();
+        panel.setPadding(dp(18), dp(17), dp(18), dp(12));
+        panel.setBackground(panelShape(false));
+        panel.addView(label(title, 21, ink, true));
+        TextView email = label(CONTACT_EMAIL, 16, accent, false);
+        email.setPadding(0, dp(8), 0, dp(12));
+        email.setTextIsSelectable(true);
+        panel.addView(email);
+        LinearLayout copyRow = new LinearLayout(this);
+        button(copyRow, "Скопировать почту", "Скопировать адрес почты", () -> {
+            android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Пары КТК", CONTACT_EMAIL));
+            if (android.os.Build.VERSION.SDK_INT < 33) {
+                Toast.makeText(this, "Адрес скопирован", Toast.LENGTH_SHORT).show();
+            }
+        });
+        panel.addView(copyRow);
+        LinearLayout emailRow = new LinearLayout(this);
+        Button mail = button(emailRow, "Перейти к почте", "Открыть почту", () -> composeContactEmail(subject));
+        mail.setSelected(true);
+        panel.addView(emailRow);
+        dialog.setContentView(panel);
+        android.view.Window window = dialog.getWindow();
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        window.setDimAmount(0.45f);
+        dialog.show();
+        window.setLayout(dp(Math.min(420, getResources().getConfiguration().screenWidthDp - 32)), -2);
+    }
+
+    private void composeContactEmail(String subject) {
+        Uri recipient = Uri.parse("mailto:" + CONTACT_EMAIL + "?subject=" + Uri.encode(subject));
         try {
-            startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, form));
-        } catch (android.content.ActivityNotFoundException unavailable) {
-            Toast.makeText(this, "Не удалось открыть GitHub", Toast.LENGTH_SHORT).show();
+            startActivity(new android.content.Intent(android.content.Intent.ACTION_SENDTO, recipient));
+        } catch (android.content.ActivityNotFoundException noMailApp) {
+            try {
+                startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    Uri.parse("https://mail.yandex.ru/")));
+            } catch (android.content.ActivityNotFoundException noBrowser) {
+                Toast.makeText(this, "Скопируй адрес и открой почту вручную", Toast.LENGTH_LONG).show();
+            }
         }
     }
 
@@ -741,6 +824,10 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        if (installPermissionPending) {
+            installPermissionPending = false;
+            openDownloadedUpdate(false);
+        }
         if (exactSettingsOpened) {
             exactSettingsOpened = false;
             LessonAlerts.refreshReminders(this);
