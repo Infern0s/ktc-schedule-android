@@ -283,6 +283,16 @@ public class MainActivity extends Activity {
 
     private void openMenu() {
         LinearLayout body = column();
+        int maxMenuHeight = dp(Math.max(96, getResources().getConfiguration().screenHeightDp - 32));
+        ScrollView panel = new ScrollView(this) {
+            @Override protected void onMeasure(int width, int height) {
+                int size = View.MeasureSpec.getMode(height) == View.MeasureSpec.UNSPECIFIED
+                    ? maxMenuHeight : Math.min(View.MeasureSpec.getSize(height), maxMenuHeight);
+                super.onMeasure(width, View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.AT_MOST));
+            }
+        };
+        panel.setBackground(glass(0xff344f75, 0xff192940));
+        panel.addView(body);
         class AnimatedMenu extends android.app.Dialog {
             private boolean closing;
 
@@ -302,8 +312,8 @@ public class MainActivity extends Activity {
                     item.setEnabled(false);
                     item.animate().cancel();
                 }
-                body.animate().cancel();
-                body.animate().alpha(0f).scaleX(0.96f).scaleY(0.88f).translationY(-dp(6))
+                panel.animate().cancel();
+                panel.animate().alpha(0f).scaleX(0.96f).scaleY(0.88f).translationY(-dp(6))
                     .setStartDelay(0).setDuration(170)
                     .setInterpolator(new android.view.animation.AccelerateInterpolator())
                     .withEndAction(() -> {
@@ -314,10 +324,9 @@ public class MainActivity extends Activity {
         }
         AnimatedMenu menu = new AnimatedMenu();
         body.setPadding(dp(16), dp(10), dp(16), dp(12));
-        body.setBackground(glass(0xff344f75, 0xff192940));
         String updateLabel = availableUpdate == null ? "Обновление приложения" : "Обновить до " + availableUpdate.version;
         String[] labels = {"Расписание", "Оценки", "Группа", "Преподаватели", "Обновить расписание", updateLabel,
-            dark ? "Светлая тема" : "Тёмная тема", "Настройки"};
+            dark ? "Светлая тема" : "Тёмная тема", "Настройки", "Поддержка", "Отзывы"};
         Runnable[] actions = {() -> showTab(false), () -> showTab(true), this::chooseGroup, () -> showTeachers(new Date(), null), () -> {
             if (auxiliaryPage != null) showTab(false);
             if (gradesVisible) loadJournal(journalUrl);
@@ -325,7 +334,7 @@ public class MainActivity extends Activity {
         }, () -> checkForUpdates(true), () -> {
             getPreferences(MODE_PRIVATE).edit().putBoolean("darkTheme", !dark).apply();
             recreate();
-        }, this::showSettings};
+        }, this::showSettings, () -> openContactForm("support.md"), () -> openContactForm("feedback.md")};
         for (int i = 0; i < labels.length; i++) {
             Button item = new Button(this);
             item.setAllCaps(false);
@@ -339,17 +348,17 @@ public class MainActivity extends Activity {
             Runnable action = actions[i];
             item.setOnClickListener(view -> menu.close(action));
         }
-        body.setAlpha(0f);
-        body.setScaleX(0.96f);
-        body.setScaleY(0.78f);
-        body.setTranslationY(-dp(8));
+        panel.setAlpha(0f);
+        panel.setScaleX(0.96f);
+        panel.setScaleY(0.78f);
+        panel.setTranslationY(-dp(8));
         for (int i = 0; i < body.getChildCount(); i++) {
             View item = body.getChildAt(i);
             item.setAlpha(0f);
             item.setTranslationY(-dp(8));
             item.setScaleY(0.91f);
         }
-        menu.setContentView(body);
+        menu.setContentView(panel);
         menu.setCanceledOnTouchOutside(true);
         android.view.Window window = menu.getWindow();
         window.setBackgroundDrawableResource(android.R.color.transparent);
@@ -368,11 +377,11 @@ public class MainActivity extends Activity {
         }
         menu.show();
         window.setLayout(dp(235), -2);
-        body.post(() -> {
+        panel.post(() -> {
             if (!menu.isShowing() || menu.closing) return;
-            body.setPivotX(body.getWidth());
-            body.setPivotY(0);
-            body.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0)
+            panel.setPivotX(panel.getWidth());
+            panel.setPivotY(0);
+            panel.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0)
                 .setDuration(290).setInterpolator(ENTER).start();
             for (int i = 0; i < body.getChildCount(); i++) {
                 View item = body.getChildAt(i);
@@ -380,6 +389,16 @@ public class MainActivity extends Activity {
                     .setStartDelay(30 + i * 30L).setDuration(230).setInterpolator(ENTER).start();
             }
         });
+    }
+
+    private void openContactForm(String template) {
+        Uri form = Uri.parse("https://github.com/Infern0s/ktc-schedule-android/issues/new")
+            .buildUpon().appendQueryParameter("template", template).build();
+        try {
+            startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, form));
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            Toast.makeText(this, "Не удалось открыть GitHub", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showSettings() {
