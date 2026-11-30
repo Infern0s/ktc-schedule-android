@@ -86,7 +86,7 @@ public class MainActivity extends Activity {
     private TextView week;
     private int generation;
     private boolean foreground;
-    private boolean checkingUpdate, downloadingUpdate, installPermissionPending;
+    private boolean checkingUpdate;
     private AppUpdates.Release availableUpdate;
     private boolean exactSettingsOpened;
     private boolean syncInFlight;
@@ -175,20 +175,18 @@ public class MainActivity extends Activity {
         LessonAlerts.refreshReminders(this);
         if (!groupId.isEmpty()) requestInitialNotifications();
         if (state != null && state.getBoolean("gradesVisible")) showTab(true);
-        installPermissionPending = state != null && state.getBoolean("installPermissionPending");
         if (state == null) checkForUpdates(false);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putLong("date", date.getTimeInMillis());
         state.putBoolean("gradesVisible", gradesVisible);
-        state.putBoolean("installPermissionPending", installPermissionPending);
         super.onSaveInstanceState(state);
     }
 
     private void checkForUpdates(boolean manual) {
-        if (checkingUpdate || downloadingUpdate) {
-            if (manual) Toast.makeText(this, "Обновление уже проверяется или скачивается", Toast.LENGTH_SHORT).show();
+        if (checkingUpdate) {
+            if (manual) Toast.makeText(this, "Обновление уже проверяется", Toast.LENGTH_SHORT).show();
             return;
         }
         if (manual && availableUpdate != null) {
@@ -223,10 +221,10 @@ public class MainActivity extends Activity {
 
     private void offerUpdate(AppUpdates.Release release) {
         showUpdateDialog("Доступна версия " + release.version,
-            "Скачать обновление из GitHub и открыть установщик Android?",
-            "Обновить", () -> getPreferences(MODE_PRIVATE).edit()
+            "Открыть страницу новой версии на GitHub?",
+            "Открыть GitHub", () -> getPreferences(MODE_PRIVATE).edit()
                 .putString("deferredUpdate", release.version).apply(),
-            () -> downloadUpdate(release));
+            () -> openRelease(release));
     }
 
     private void showUpdateDialog(String title, String message, String primaryLabel,
@@ -260,54 +258,11 @@ public class MainActivity extends Activity {
         window.setLayout(dp(width), -2);
     }
 
-    private void downloadUpdate(AppUpdates.Release release) {
-        if (downloadingUpdate) return;
-        downloadingUpdate = true;
-        Toast.makeText(this, "Скачиваю версию " + release.version + "…", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            try {
-                AppUpdates.download(getApplicationContext(), release);
-                runOnUiThread(() -> {
-                    downloadingUpdate = false;
-                    if (!isDestroyed() && !isFinishing()) openDownloadedUpdate(true);
-                });
-            } catch (Exception error) {
-                runOnUiThread(() -> {
-                    downloadingUpdate = false;
-                    if (!isDestroyed() && !isFinishing()) {
-                        Toast.makeText(this, "Не удалось скачать или проверить APK", Toast.LENGTH_LONG).show();
-                    }
-                });
-            }
-        }).start();
-    }
-
-    private void openDownloadedUpdate(boolean askPermission) {
-        if (!AppUpdates.apk(this).isFile()) return;
+    private void openRelease(AppUpdates.Release release) {
         try {
-            if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-                if (askPermission) {
-                    showUpdateDialog("Разрешение на установку",
-                        "Android попросит разрешить «Парам КТК» открыть скачанное обновление.",
-                        "Настройки", () -> {}, () -> {
-                            installPermissionPending = true;
-                            try {
-                                startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                    Uri.parse("package:" + getPackageName())));
-                            } catch (android.content.ActivityNotFoundException unavailable) {
-                                installPermissionPending = false;
-                                Toast.makeText(this, "Настройка установки недоступна", Toast.LENGTH_LONG).show();
-                            }
-                        });
-                }
-                return;
-            }
-            android.content.Intent install = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-            install.setDataAndType(UpdateProvider.uri(this), UpdateProvider.MIME);
-            install.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(install);
-        } catch (android.content.ActivityNotFoundException | SecurityException error) {
-            Toast.makeText(this, "Не удалось открыть установщик Android", Toast.LENGTH_LONG).show();
+            startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(release.url)));
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            Toast.makeText(this, "Не удалось открыть страницу релиза", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -786,10 +741,6 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
-        if (installPermissionPending) {
-            installPermissionPending = false;
-            openDownloadedUpdate(false);
-        }
         if (exactSettingsOpened) {
             exactSettingsOpened = false;
             LessonAlerts.refreshReminders(this);

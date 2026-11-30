@@ -1,20 +1,16 @@
 package ru.kansktc.week;
 
 import android.content.Context;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 
 final class AppUpdates {
     private static final String REPOSITORY = "Infern0s/ktc-schedule-android";
     private static final String LATEST = "https://api.github.com/repos/" + REPOSITORY + "/releases/latest";
-    private static final int MAX_APK_BYTES = 40 * 1024 * 1024;
 
     static final class Release {
         final String version;
@@ -44,7 +40,7 @@ final class AppUpdates {
             for (int i = 0; i < assets.length(); i++) {
                 JSONObject asset = assets.getJSONObject(i);
                 if (name.equals(asset.optString("name")) && expected.equals(asset.optString("browser_download_url"))
-                        && "uploaded".equals(asset.optString("state"))) return new Release(version, expected);
+                        && "uploaded".equals(asset.optString("state"))) return new Release(version, "https://github.com/" + REPOSITORY + "/releases/tag/" + tag);
             }
             throw new IOException("Release APK is missing");
         } finally {
@@ -63,48 +59,12 @@ final class AppUpdates {
         return false;
     }
 
-    static File apk(Context context) {
-        return new File(context.getCacheDir(), "ktc-update.apk");
-    }
-
-    static void download(Context context, Release release) throws Exception {
-        File temporary = File.createTempFile("ktc-update-", ".apk", context.getCacheDir());
-        try {
-            HttpURLConnection connection = open(release.url, "application/vnd.android.package-archive");
-            try (InputStream input = connection.getInputStream(); OutputStream output = new FileOutputStream(temporary)) {
-                copy(input, output, MAX_APK_BYTES);
-            } finally {
-                connection.disconnect();
-            }
-            verify(context, temporary, release.version);
-            if (!temporary.renameTo(apk(context))) throw new IOException("Failed to store update");
-        } finally {
-            temporary.delete();
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    static void verify(Context context, File file, String version) throws Exception {
-        PackageManager manager = context.getPackageManager();
-        PackageInfo installed = manager.getPackageInfo(context.getPackageName(), PackageManager.GET_SIGNATURES);
-        PackageInfo update = manager.getPackageArchiveInfo(file.getAbsolutePath(), PackageManager.GET_SIGNATURES);
-        if (update == null || !installed.packageName.equals(update.packageName)
-                || (version != null && !version.equals(update.versionName))
-                || update.versionCode <= installed.versionCode
-                || installed.signatures == null || installed.signatures.length == 0
-                || !Arrays.equals(installed.signatures, update.signatures)) {
-            throw new IOException("Update identity, version or signature did not match");
-        }
-    }
-
     private static HttpURLConnection open(String location, String accept) throws Exception {
         URL url = new URL(location);
         for (int i = 0; i < 5; i++) {
             String host = url.getHost();
             if (!"https".equals(url.getProtocol()) || (url.getPort() != -1 && url.getPort() != 443)
-                    || !("api.github.com".equals(host) || "github.com".equals(host)
-                    || "release-assets.githubusercontent.com".equals(host)
-                    || "objects.githubusercontent.com".equals(host))) throw new IOException("Invalid download host");
+                    || !"api.github.com".equals(host)) throw new IOException("Invalid release API host");
             HttpURLConnection connection = (HttpURLConnection) url.openConnection();
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(10000);
