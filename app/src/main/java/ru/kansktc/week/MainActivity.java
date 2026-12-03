@@ -35,6 +35,8 @@ public class MainActivity extends Activity {
     private EditText groupSearch;
     private static final PathInterpolator ENTER = new PathInterpolator(0.2f, 0f, 0f, 1f);
     private boolean dark;
+    private int palette;
+    private boolean reopenPaletteSettings;
     private int ink, muted, accent, surface;
     private int direction;
     private final TimeZone zone = TimeZone.getTimeZone("Asia/Krasnoyarsk");
@@ -106,20 +108,21 @@ public class MainActivity extends Activity {
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
-        ink = dark ? 0xffedf3ff : 0xff162238;
-        muted = dark ? 0xffaabbd4 : 0xff53627b;
-        accent = dark ? 0xffa9c5ff : 0xff2556c4;
-        surface = dark ? 0xff1a273d : Color.WHITE;
-        getWindow().setStatusBarColor(0xff152647);
-        getWindow().setNavigationBarColor(0xff152647);
+        palette = getPreferences(MODE_PRIVATE).getInt("palette", 0);
+        ink = dark ? paletteColor(0xffedf3ff) : paletteColor(0xff162238);
+        muted = dark ? paletteColor(0xffaabbd4) : paletteColor(0xff53627b);
+        accent = dark ? paletteColor(0xffa9c5ff) : paletteColor(0xff2556c4);
+        surface = dark ? paletteColor(0xff1a273d) : Color.WHITE;
+        getWindow().setStatusBarColor(paletteColor(0xff152647));
+        getWindow().setNavigationBarColor(paletteColor(0xff152647));
         dayOnly = getPreferences(MODE_PRIVATE).getBoolean("dayOnly", false);
         if (state != null && !dayOnly) date.setTimeInMillis(state.getLong("date"));
         root = column();
-        root.setBackgroundColor(dark ? 0xff101827 : 0xffedf2fb);
+        root.setBackgroundColor(dark ? paletteColor(0xff101827) : paletteColor(0xffedf2fb));
         LinearLayout header = column();
         header.setPadding(dp(20), dp(17), dp(20), dp(12));
         header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            dark ? new int[]{0xff172846, 0xff101e33} : new int[]{0xff344f86, 0xff1b3054}));
+            dark ? new int[]{paletteColor(0xff172846), paletteColor(0xff101e33)} : new int[]{paletteColor(0xff344f86), paletteColor(0xff1b3054)}));
         header.setElevation(dp(5));
         LinearLayout title = new LinearLayout(this);
         title.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -143,7 +146,7 @@ public class MainActivity extends Activity {
         menu.setOnClickListener(v -> openMenu());
         title.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(46)));
         header.addView(title);
-        week = label("", 15, 0xffc5d5f2, false);
+        week = label("", 15, paletteColor(0xffc5d5f2), false);
         scheduleControls = column();
         header.addView(scheduleControls);
         scheduleControls.addView(week);
@@ -178,11 +181,13 @@ public class MainActivity extends Activity {
         if (state != null && state.getBoolean("gradesVisible")) showTab(true);
         installPermissionPending = state != null && state.getBoolean("installPermissionPending");
         if (state == null) checkForUpdates(false);
+        if (state != null && state.getBoolean("reopenPaletteSettings")) showSettings();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putLong("date", date.getTimeInMillis());
         state.putBoolean("gradesVisible", gradesVisible);
+        state.putBoolean("reopenPaletteSettings", reopenPaletteSettings);
         state.putBoolean("installPermissionPending", installPermissionPending);
         super.onSaveInstanceState(state);
     }
@@ -322,7 +327,7 @@ public class MainActivity extends Activity {
                 super.onMeasure(width, View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.AT_MOST));
             }
         };
-        panel.setBackground(glass(0xff344f75, 0xff192940));
+        panel.setBackground(glass(paletteColor(0xff344f75), paletteColor(0xff192940)));
         panel.addView(body);
         class AnimatedMenu extends android.app.Dialog {
             private boolean closing;
@@ -479,6 +484,22 @@ public class MainActivity extends Activity {
         content.addView(options);
         page.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         showAuxiliary("Настройки", page);
+        LinearLayout colors = settingsPanel(options, "Цветовая гамма");
+        String[] palettes = {"Синяя", "Бирюзовая", "Фиолетовая", "Янтарная"};
+        for (int i = 0; i < palettes.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            colors.addView(row);
+            for (int j = i; j < i + 2; j++) {
+                int choice = j;
+                Button option = button(row, palettes[j], "Цветовая гамма " + palettes[j], () -> {
+                    if (choice == palette) return;
+                    getPreferences(MODE_PRIVATE).edit().putInt("palette", choice).apply();
+                    reopenPaletteSettings = true;
+                    recreate();
+                });
+                option.setSelected(choice == palette);
+            }
+        }
 
         LinearLayout alerts = settingsPanel(options, "Уведомления");
         String[] keys = {"alertBefore", "alertCancelled", "alertAdded", "alertChanged"};
@@ -487,7 +508,7 @@ public class MainActivity extends Activity {
         ColorStateList thumb = new ColorStateList(new int[][]{
             {android.R.attr.state_checked}, {}}, new int[]{accent, muted});
         ColorStateList track = new ColorStateList(new int[][]{
-            {android.R.attr.state_checked}, {}}, new int[]{0xff446798, 0xff687485});
+            {android.R.attr.state_checked}, {}}, new int[]{paletteColor(0xff446798), 0xff687485});
         for (int i = 0; i < keys.length; i++) {
             Switch toggle = new Switch(this);
             toggle.setText(names[i]);
@@ -778,7 +799,7 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(12), dp(10), dp(12), dp(10));
         GradientDrawable background = new GradientDrawable();
-        background.setColor(heading ? (dark ? 0xff273855 : 0xffdbe8ff) : surface);
+        background.setColor(heading ? (dark ? paletteColor(0xff273855) : paletteColor(0xffdbe8ff)) : surface);
         background.setCornerRadius(dp(12));
         row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337698dc), background, null));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
@@ -1139,12 +1160,12 @@ public class MainActivity extends Activity {
     }
 
     private GradientDrawable panelShape(boolean selected) {
-        int top = selected ? (dark ? 0xff2c4669 : 0xffe3eeff) : (dark ? 0xff23344d : Color.WHITE);
-        int bottom = selected ? (dark ? 0xff20324e : 0xffcedfff) : surface;
+        int top = selected ? (dark ? paletteColor(0xff2c4669) : paletteColor(0xffe3eeff)) : (dark ? paletteColor(0xff23344d) : Color.WHITE);
+        int bottom = selected ? (dark ? paletteColor(0xff20324e) : paletteColor(0xffcedfff)) : surface;
         GradientDrawable shape = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{top, bottom});
         shape.setCornerRadius(dp(16));
-        shape.setStroke(dp(1), dark ? 0xff435777 : 0xffcfdef2);
+        shape.setStroke(dp(1), dark ? paletteColor(0xff435777) : paletteColor(0xffcfdef2));
         return shape;
     }
 
@@ -1323,8 +1344,8 @@ public class MainActivity extends Activity {
         LinearLayout card = column();
         card.setPadding(dp(15), dp(12), dp(15), dp(12));
         GradientDrawable background = new GradientDrawable();
-        background.setColors(new int[]{dark ? 0xff223149 : Color.WHITE, surface});
-        background.setStroke(dp(1), dark ? 0xff34455f : 0xffdce7f5);
+        background.setColors(new int[]{dark ? paletteColor(0xff223149) : Color.WHITE, surface});
+        background.setStroke(dp(1), dark ? paletteColor(0xff34455f) : paletteColor(0xffdce7f5));
         card.setElevation(dp(4));
         background.setCornerRadius(dp(16));
         card.setBackground(background);
@@ -1391,7 +1412,7 @@ public class MainActivity extends Activity {
                 heading.setText(current ? text + "  ·  Сегодня" : text);
                 GradientDrawable pill = new GradientDrawable();
                 pill.setCornerRadius(dp(12));
-                pill.setColor(current ? (dark ? 0xff243856 : 0xffdbe8ff) : Color.TRANSPARENT);
+                pill.setColor(current ? (dark ? paletteColor(0xff243856) : paletteColor(0xffdbe8ff)) : Color.TRANSPARENT);
                 heading.setBackground(pill);
             }
         }
@@ -1404,9 +1425,9 @@ public class MainActivity extends Activity {
             if (active == lesson.active) continue;
             lesson.active = active;
             lesson.background.setColors(active ? new int[]{dark ? 0xff2a4760 : 0xffeffdf8, dark ? 0xff233d52 : 0xffe0f3ed}
-                : new int[]{dark ? 0xff223149 : Color.WHITE, surface});
+                : new int[]{dark ? paletteColor(0xff223149) : Color.WHITE, surface});
             lesson.background.setStroke(dp(1), active ? (dark ? 0xff6dbfa6 : 0xff377e6a)
-                : (dark ? 0xff34455f : 0xffdce7f5));
+                : (dark ? paletteColor(0xff34455f) : paletteColor(0xffdce7f5)));
             lesson.time.setText(active ? lesson.label + "  ·  Идёт сейчас" : lesson.label);
             float scale = active ? 1.025f : 1f;
             lesson.card.animate().scaleX(scale).scaleY(scale).setDuration(240)
@@ -1466,9 +1487,21 @@ public class MainActivity extends Activity {
         view.setPadding(dp(7), dp(7), dp(7), dp(7));
         view.setElevation(dp(2));
         android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_selected}, glass(0xff5779b6, 0xff304e83));
-        states.addState(new int[0], glass(0xe0476088, 0xe0263a60));
+        states.addState(new int[]{android.R.attr.state_selected}, glass(paletteColor(0xff5779b6), paletteColor(0xff304e83)));
+        states.addState(new int[0], glass(paletteColor(0xe0476088), paletteColor(0xe0263a60)));
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x55ffffff), states, null));
+    }
+
+    private int paletteColor(int color) {
+        if (palette < 1 || palette > 3) return color;
+        float[] hsv = new float[3];
+        Color.colorToHSV(color, hsv);
+        float[] hueOffsets = {0, -49, 56, -178};
+        hsv[0] = (hsv[0] + hueOffsets[palette] + 360) % 360;
+        if (palette == 3 && hsv[1] > 0.6f && hsv[2] > 0.55f && hsv[2] < 0.85f) {
+            hsv[2] *= 0.74f;
+        }
+        return Color.HSVToColor(Color.alpha(color), hsv);
     }
 
     private GradientDrawable glass(int top, int bottom) {
