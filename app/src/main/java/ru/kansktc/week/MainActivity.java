@@ -67,7 +67,6 @@ public class MainActivity extends Activity {
     };
 
     private static final class LessonHighlight {
-        final View card;
         final GradientDrawable background;
         final String date;
         final int start, end;
@@ -75,9 +74,8 @@ public class MainActivity extends Activity {
         final String label;
         boolean active;
 
-        LessonHighlight(View card, GradientDrawable background, String date, int start,
+        LessonHighlight(GradientDrawable background, String date, int start,
                         int end, TextView time, String label) {
-            this.card = card;
             this.background = background;
             this.date = date;
             this.start = start;
@@ -1354,7 +1352,7 @@ public class MainActivity extends Activity {
         TextView timeLabel = label(time, 13, accent, true);
         card.addView(timeLabel);
         if (highlight && item.optInt("cancel") != 1) {
-            lessonHighlights.add(new LessonHighlight(card, background, dayDate,
+            lessonHighlights.add(new LessonHighlight(background, dayDate,
                 minutes(item.optString("lesson_start")), minutes(item.optString("lesson_end")),
                 timeLabel, time));
         }
@@ -1429,9 +1427,6 @@ public class MainActivity extends Activity {
             lesson.background.setStroke(dp(1), active ? (dark ? 0xff6dbfa6 : 0xff377e6a)
                 : (dark ? paletteColor(0xff34455f) : paletteColor(0xffdce7f5)));
             lesson.time.setText(active ? lesson.label + "  ·  Идёт сейчас" : lesson.label);
-            float scale = active ? 1.025f : 1f;
-            lesson.card.animate().scaleX(scale).scaleY(scale).setDuration(240)
-                .setInterpolator(ENTER).start();
         }
     }
 
