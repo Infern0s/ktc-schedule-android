@@ -96,6 +96,8 @@ public class MainActivity extends Activity {
     private TextView screenTitle;
     private boolean teacherMode;
     private boolean myTeacherWeekVisible;
+    private Date personalWeekDate;
+    private String personalWeekTeacher;
     private boolean teacherPageFailed;
     private String displayedSchedule;
     private final Runnable periodicSync = new Runnable() {
@@ -381,8 +383,12 @@ public class MainActivity extends Activity {
         String updateLabel = availableUpdate == null ? "Обновление приложения" : "Обновить до " + availableUpdate.version;
         String[] labels = {"Расписание", teacherMode ? "Учебный кабинет" : "Оценки", teacherMode ? "Группа куратора" : "Группа", "Преподаватели", "Обновить расписание", updateLabel,
             dark ? "Светлая тема" : "Тёмная тема", "Настройки", "Поддержка", "Отзывы"};
-        Runnable[] actions = {() -> { if (teacherMode) showMyTeacherWeek(); else showTab(false); }, () -> showTab(true), this::chooseGroup, () -> showTeachers(new Date(), null), () -> {
-            if (auxiliaryPage != null) showTab(false);
+        Runnable[] actions = {() -> { if (teacherMode) showMyTeacherWeek(); else showTab(false); }, () -> showTab(true), () -> { if (teacherMode && !groupId.isEmpty()) showGroupSchedule(); else chooseGroup(); }, () -> showTeachers(new Date(), null), () -> {
+            if (myTeacherWeekVisible) {
+                showTeachers(personalWeekDate, personalWeekTeacher, true, null);
+                return;
+            }
+            if (auxiliaryPage != null) showGroupSchedule();
             if (gradesVisible && teacherMode && webVisible) grades.reload();
             else if (gradesVisible) loadJournal(journalUrl);
             else loadSchedule(true, true);
@@ -703,6 +709,18 @@ public class MainActivity extends Activity {
     }
 
     private void showTab(boolean showGrades) {
+        if (!showGrades && teacherMode) {
+            showMyTeacherWeek();
+            return;
+        }
+        showMainTab(showGrades);
+    }
+
+    private void showGroupSchedule() {
+        showMainTab(false);
+    }
+
+    private void showMainTab(boolean showGrades) {
         closeAuxiliary();
         gradesVisible = showGrades;
         screenTitle.setText(showGrades ? (teacherMode ? "Учебный кабинет" : "Оценки") : scheduleTitle());
@@ -924,13 +942,14 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (auxiliaryPage != null) showTab(false);
+        if (myTeacherWeekVisible) super.onBackPressed();
+        else if (auxiliaryPage != null) showTab(false);
         else if (gradesVisible && teacherMode) {
             if (grades.canGoBack()) grades.goBack();
             else showTab(false);
         } else if (gradesVisible && webVisible) loadJournal(journalUrl);
         else if (gradesVisible && !journalUrl.equals(GRADES)) loadJournal(GRADES);
-        else if (gradesVisible) showTab(false);
+        else if (gradesVisible || teacherMode) showTab(false);
         else super.onBackPressed();
     }
 
@@ -1032,6 +1051,11 @@ public class MainActivity extends Activity {
         page.setFocusableInTouchMode(true);
         showAuxiliary(personal ? (selectedId == null ? "Выбери себя" : "Мои пары") : "Преподаватели", page);
         myTeacherWeekVisible = personal;
+        if (personal) {
+            personalWeekDate = date;
+            personalWeekTeacher = selectedId;
+            backButton.setVisibility(View.GONE);
+        }
         LinearLayout navigation = new LinearLayout(this);
         button(navigation, "‹", "Предыдущая неделя", () -> moveTeacherWeek(date, -1, selectedId, personal));
         button(navigation, "Эта неделя", "Текущая неделя", () -> showTeachers(new Date(), selectedId, personal, null));
@@ -1263,7 +1287,7 @@ public class MainActivity extends Activity {
                 getPreferences(MODE_PRIVATE).edit().putString("groupId", groupId)
                     .putString("groupName", groupName).apply();
                 date.setTimeInMillis(System.currentTimeMillis());
-                showTab(false);
+                showGroupSchedule();
                 LessonAlerts.refreshReminders(this);
                 load();
                 requestInitialNotifications();
