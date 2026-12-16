@@ -92,6 +92,8 @@ public class MainActivity extends Activity {
     private boolean exactSettingsOpened;
     private boolean syncInFlight;
     private TextView screenTitle;
+    private boolean teacherMode;
+    private boolean teacherPageFailed;
     private String displayedSchedule;
     private final Runnable periodicSync = new Runnable() {
         @Override public void run() {
@@ -106,6 +108,7 @@ public class MainActivity extends Activity {
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
+        teacherMode = "teacher".equals(getPreferences(MODE_PRIVATE).getString("workspaceRole", ""));
         palette = getPreferences(MODE_PRIVATE).getInt("palette", 0);
         ink = dark ? paletteColor(0xffedf3ff) : paletteColor(0xff162238);
         muted = dark ? paletteColor(0xffaabbd4) : paletteColor(0xff53627b);
@@ -134,7 +137,7 @@ public class MainActivity extends Activity {
         backParams.rightMargin = dp(12);
         title.addView(backButton, backParams);
         backButton.setVisibility(View.GONE);
-        screenTitle = label("Расписание пар", 27, Color.WHITE, true);
+        screenTitle = label(scheduleTitle(), 27, Color.WHITE, true);
         title.addView(screenTitle, new LinearLayout.LayoutParams(0, -2, 1));
         Button menu = new Button(this);
         menu.setText("☰");
@@ -148,6 +151,12 @@ public class MainActivity extends Activity {
         scheduleControls = column();
         header.addView(scheduleControls);
         scheduleControls.addView(week);
+        if (teacherMode) {
+            LinearLayout workspace = new LinearLayout(this);
+            button(workspace, "Учебный кабинет", "Открыть курсы и журнал", () -> showTab(true));
+            button(workspace, "Моя группа", "Выбрать кураторскую группу", this::chooseGroup);
+            scheduleControls.addView(workspace);
+        }
         LinearLayout period = new LinearLayout(this);
         dayMode = button(period, "Сегодня", "Показать пары на сегодня", () -> selectPeriod(true));
         weekMode = button(period, "Неделя", "Показать пары на неделю", () -> selectPeriod(false));
@@ -175,10 +184,13 @@ public class MainActivity extends Activity {
         load();
         LessonAlerts.scheduleSync(this);
         LessonAlerts.refreshReminders(this);
-        if (!groupId.isEmpty()) requestInitialNotifications();
         if (state != null && state.getBoolean("gradesVisible")) showTab(true);
         installPermissionPending = state != null && state.getBoolean("installPermissionPending");
-        if (state == null) checkForUpdates(false);
+        if (!getPreferences(MODE_PRIVATE).contains("workspaceRole")) showRolePicker(true);
+        else {
+            if (!groupId.isEmpty()) requestInitialNotifications();
+            if (state == null) checkForUpdates(false);
+        }
         if (state != null && state.getBoolean("reopenPaletteSettings")) showSettings();
     }
 
@@ -359,11 +371,12 @@ public class MainActivity extends Activity {
         AnimatedMenu menu = new AnimatedMenu();
         body.setPadding(dp(16), dp(10), dp(16), dp(12));
         String updateLabel = availableUpdate == null ? "Обновление приложения" : "Обновить до " + availableUpdate.version;
-        String[] labels = {"Расписание", "Оценки", "Группа", "Преподаватели", "Обновить расписание", updateLabel,
+        String[] labels = {"Расписание", teacherMode ? "Учебный кабинет" : "Оценки", teacherMode ? "Группа куратора" : "Группа", "Преподаватели", "Обновить расписание", updateLabel,
             dark ? "Светлая тема" : "Тёмная тема", "Настройки", "Поддержка", "Отзывы"};
         Runnable[] actions = {() -> showTab(false), () -> showTab(true), this::chooseGroup, () -> showTeachers(new Date(), null), () -> {
             if (auxiliaryPage != null) showTab(false);
-            if (gradesVisible) loadJournal(journalUrl);
+            if (gradesVisible && teacherMode && webVisible) grades.reload();
+            else if (gradesVisible) loadJournal(journalUrl);
             else loadSchedule(true, true);
         }, () -> checkForUpdates(true), () -> {
             getPreferences(MODE_PRIVATE).edit().putBoolean("darkTheme", !dark).apply();
@@ -482,6 +495,11 @@ public class MainActivity extends Activity {
         content.addView(options);
         page.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         showAuxiliary("Настройки", page);
+        LinearLayout role = settingsPanel(options, "Режим приложения");
+        role.addView(label(teacherMode ? "Преподаватель" : "Студент", 15, muted, false));
+        LinearLayout roleActions = new LinearLayout(this);
+        button(roleActions, "Сменить режим", "Выбрать режим приложения", () -> showRolePicker(false));
+        role.addView(roleActions);
         LinearLayout colors = settingsPanel(options, "Цветовая гамма");
         String[] palettes = {"Синяя", "Бирюзовая", "Фиолетовая", "Янтарная"};
         for (int i = 0; i < palettes.length; i += 2) {
@@ -519,6 +537,20 @@ public class MainActivity extends Activity {
             alerts.addView(toggle);
             toggles[i] = toggle;
         }
+        LinearLayout reminderModes = new LinearLayout(this);
+        alerts.addView(reminderModes);
+        Button beforeOnly = button(reminderModes, "Только перед парой",
+            "Оставить только напоминания о начале пары", () -> {
+                toggles[0].setChecked(true);
+                for (int j = 1; j < toggles.length; j++) toggles[j].setChecked(false);
+            });
+        Runnable updateReminderMode = () -> beforeOnly.setSelected(toggles[0].isChecked()
+            && !toggles[1].isChecked() && !toggles[2].isChecked() && !toggles[3].isChecked());
+        for (Switch toggle : toggles) {
+            toggle.setOnCheckedChangeListener((view, checked) -> updateReminderMode.run());
+        }
+        updateReminderMode.run();
+
         int[] lead = {settings.getInt("leadMinutes", 5)};
         minuteOptions(alerts, "Напоминать до начала", new int[]{1, 3, 5, 10, 15, 20, 30, 60}, lead);
 
@@ -619,10 +651,39 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String scheduleTitle() {
+        return teacherMode ? "Расписание группы" : "Расписание пар";
+    }
+
+    private void showRolePicker(boolean firstLaunch) {
+        android.app.Dialog dialog = new android.app.Dialog(this);
+        LinearLayout panel = column();
+        panel.setPadding(dp(18), dp(17), dp(18), dp(12));
+        panel.setBackground(panelShape(false));
+        panel.addView(label("Кто пользуется приложением?", 21, ink, true));
+        LinearLayout choices = new LinearLayout(this);
+        button(choices, "Студент", "Режим студента", () -> selectRole(dialog, "student"));
+        button(choices, "Преподаватель", "Режим преподавателя", () -> selectRole(dialog, "teacher"));
+        panel.addView(choices);
+        dialog.setCancelable(!firstLaunch);
+        dialog.setContentView(panel);
+        dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        dialog.show();
+        dialog.getWindow().setLayout(dp(Math.min(420, getResources().getConfiguration().screenWidthDp - 32)), -2);
+    }
+
+    private void selectRole(android.app.Dialog dialog, String role) {
+        dialog.dismiss();
+        String previous = getPreferences(MODE_PRIVATE).getString("workspaceRole", "");
+        if (role.equals(previous)) return;
+        getPreferences(MODE_PRIVATE).edit().putString("workspaceRole", role).apply();
+        recreate();
+    }
+
     private void showTab(boolean showGrades) {
         closeAuxiliary();
         gradesVisible = showGrades;
-        screenTitle.setText(showGrades ? "Оценки" : "Расписание пар");
+        screenTitle.setText(showGrades ? (teacherMode ? "Учебный кабинет" : "Оценки") : scheduleTitle());
         scheduleControls.setVisibility(showGrades ? View.GONE : View.VISIBLE);
         scroll.setVisibility(showGrades ? View.GONE : View.VISIBLE);
         if (showGrades && grades == null) createGradeViews();
@@ -650,18 +711,26 @@ public class MainActivity extends Activity {
                 return !isCollegeUrl(request.getUrl());
             }
 
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                teacherPageFailed = false;
+            }
+
             @Override public void onPageFinished(WebView view, String url) {
-                inspectGradePage(view, url);
+                if (teacherMode) {
+                    if (isCollegeUrl(Uri.parse(url)) && !teacherPageFailed) setWebVisible(true);
+                } else inspectGradePage(view, url);
             }
 
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
                                                    android.webkit.WebResourceError error) {
-                if (request.isForMainFrame()) gradeMessage("Не удалось открыть журнал", "Повторить",
-                    () -> loadJournal(journalUrl));
+                if (request.isForMainFrame()) {
+                    teacherPageFailed = true;
+                    gradeMessage("Не удалось открыть журнал", "Повторить", () -> loadJournal(journalUrl));
+                }
             }
         });
         root.addView(grades, new LinearLayout.LayoutParams(-1, 0, 1));
-        loadJournal(GRADES);
+        loadJournal(teacherMode ? BASE + "/my/" : GRADES);
     }
 
     private boolean isCollegeUrl(Uri url) {
@@ -834,7 +903,10 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (auxiliaryPage != null) showTab(false);
-        else if (gradesVisible && webVisible) loadJournal(journalUrl);
+        else if (gradesVisible && teacherMode) {
+            if (grades.canGoBack()) grades.goBack();
+            else showTab(false);
+        } else if (gradesVisible && webVisible) loadJournal(journalUrl);
         else if (gradesVisible && !journalUrl.equals(GRADES)) loadJournal(GRADES);
         else if (gradesVisible) showTab(false);
         else super.onBackPressed();
@@ -959,28 +1031,40 @@ public class MainActivity extends Activity {
         list.addView(results);
         page.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         page.requestFocus();
-        results.addView(label("Загружаю расписание преподавателей…", 15, muted, false));
+        TeacherTimetable.Week saved = TeacherTimetable.cached(this, date);
+        java.util.concurrent.atomic.AtomicReference<TeacherTimetable.Week> displayed =
+            new java.util.concurrent.atomic.AtomicReference<>(saved);
+        Runnable render = () -> {
+            TeacherTimetable.Week week = displayed.get();
+            if (week == null) return;
+            if (selectedId == null) renderTeachers(results, week, date, filter.getText().toString());
+            else renderTeacherWeek(results, week, selectedId);
+        };
+        if (selectedId == null) {
+            filter.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence text, int a, int b, int c) { }
+                @Override public void afterTextChanged(android.text.Editable text) { }
+                @Override public void onTextChanged(CharSequence text, int a, int b, int c) { render.run(); }
+            });
+        }
+        if (saved != null) {
+            render.run();
+            if (selectedId != null) return;
+        } else {
+            results.addView(label("Загружаю расписание преподавателей…", 15, muted, false));
+        }
         new Thread(() -> {
             try {
                 TeacherTimetable.Week week = TeacherTimetable.load(getApplicationContext(), date);
                 runOnUiThread(() -> {
                     if (isDestroyed() || auxiliaryPage != page) return;
-                    if (selectedId == null) {
-                        renderTeachers(results, week, date, filter.getText().toString());
-                        filter.addTextChangedListener(new android.text.TextWatcher() {
-                            @Override public void beforeTextChanged(CharSequence text, int a, int b, int c) { }
-                            @Override public void afterTextChanged(android.text.Editable text) { }
-                            @Override public void onTextChanged(CharSequence text, int a, int b, int c) {
-                                renderTeachers(results, week, date, text.toString());
-                            }
-                        });
-                    } else {
-                        renderTeacherWeek(results, week, selectedId);
-                    }
+                    if (saved != null && week.failedGroups > 0) return;
+                    displayed.set(week);
+                    render.run();
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
-                    if (isDestroyed() || auxiliaryPage != page) return;
+                    if (isDestroyed() || auxiliaryPage != page || saved != null) return;
                     results.removeAllViews();
                     results.addView(label("Не удалось загрузить расписание преподавателей", 17, ink, true));
                     LinearLayout retry = new LinearLayout(this);

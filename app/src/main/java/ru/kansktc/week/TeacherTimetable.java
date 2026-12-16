@@ -28,13 +28,31 @@ final class TeacherTimetable {
         }
     }
 
-    private static String cachedWeek;
-    private static Week cached;
-    private static long savedAt;
+    private static android.content.SharedPreferences cache(Context context) {
+        return context.getSharedPreferences("teacher_timetable", Context.MODE_PRIVATE);
+    }
+
+    static Week cached(Context context, Date date) {
+        String data = cache(context).getString(ScheduleStore.weekKey("", date), null);
+        if (data == null) return null;
+        try {
+            JSONArray entries = new JSONArray(data);
+            List<Teacher> teachers = new ArrayList<>();
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject entry = entries.getJSONObject(i);
+                Teacher teacher = new Teacher(entry.getString("id"), entry.getString("name"));
+                JSONArray lessons = entry.getJSONArray("lessons");
+                for (int j = 0; j < lessons.length(); j++) teacher.lessons.add(lessons.getJSONObject(j));
+                teachers.add(teacher);
+            }
+            return new Week(teachers, 0);
+        } catch (JSONException invalidCache) {
+            return null;
+        }
+    }
 
     static synchronized Week load(Context context, Date date) throws Exception {
         String key = ScheduleStore.weekKey("", date);
-        if (key.equals(cachedWeek) && System.currentTimeMillis() - savedAt < 300_000) return cached;
         JSONArray groups = ScheduleStore.request("getGroups", "");
         ExecutorService workers = Executors.newFixedThreadPool(5);
         List<Future<List<JSONObject>>> requests = new ArrayList<>();
@@ -75,9 +93,15 @@ final class TeacherTimetable {
         }
         Week result = new Week(sorted, failed);
         if (failed == 0) {
-            cachedWeek = key;
-            cached = result;
-            savedAt = System.currentTimeMillis();
+            JSONArray entries = new JSONArray();
+            for (Teacher teacher : sorted) {
+                JSONObject entry = new JSONObject();
+                entry.put("id", teacher.id);
+                entry.put("name", teacher.name);
+                entry.put("lessons", new JSONArray(teacher.lessons));
+                entries.put(entry);
+            }
+            cache(context).edit().putString(key, entries.toString()).apply();
         }
         return result;
     }
