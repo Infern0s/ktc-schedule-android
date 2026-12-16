@@ -36,7 +36,9 @@ public class MainActivity extends Activity {
     private static final PathInterpolator ENTER = new PathInterpolator(0.2f, 0f, 0f, 1f);
     private boolean dark;
     private int palette;
-    private boolean reopenPaletteSettings;
+    private int interfaceSize;
+    private float interfaceScale = 1f;
+    private boolean reopenAppearanceSettings;
     private int ink, muted, accent, surface;
     private int direction;
     private final TimeZone zone = TimeZone.getTimeZone("Asia/Krasnoyarsk");
@@ -93,6 +95,7 @@ public class MainActivity extends Activity {
     private boolean syncInFlight;
     private TextView screenTitle;
     private boolean teacherMode;
+    private boolean myTeacherWeekVisible;
     private boolean teacherPageFailed;
     private String displayedSchedule;
     private final Runnable periodicSync = new Runnable() {
@@ -110,6 +113,8 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         teacherMode = "teacher".equals(getPreferences(MODE_PRIVATE).getString("workspaceRole", ""));
         palette = getPreferences(MODE_PRIVATE).getInt("palette", 0);
+        interfaceSize = Math.max(1, Math.min(3, getPreferences(MODE_PRIVATE).getInt("interfaceSize", 2)));
+        interfaceScale = interfaceSize == 1 ? 0.90f : interfaceSize == 3 ? 1.12f : 1f;
         ink = dark ? paletteColor(0xffedf3ff) : paletteColor(0xff162238);
         muted = dark ? paletteColor(0xffaabbd4) : paletteColor(0xff53627b);
         accent = dark ? paletteColor(0xffa9c5ff) : paletteColor(0xff2556c4);
@@ -129,7 +134,7 @@ public class MainActivity extends Activity {
         title.setGravity(android.view.Gravity.CENTER_VERTICAL);
         backButton = new Button(this);
         backButton.setText("‹");
-        backButton.setTextSize(27);
+        backButton.setTextSize(27 * interfaceScale);
         backButton.setContentDescription("Вернуться к расписанию");
         styleButton(backButton);
         backButton.setOnClickListener(v -> showTab(false));
@@ -141,7 +146,7 @@ public class MainActivity extends Activity {
         title.addView(screenTitle, new LinearLayout.LayoutParams(0, -2, 1));
         Button menu = new Button(this);
         menu.setText("☰");
-        menu.setTextSize(21);
+        menu.setTextSize(21 * interfaceScale);
         menu.setContentDescription("Открыть меню");
         styleButton(menu);
         menu.setOnClickListener(v -> openMenu());
@@ -153,7 +158,7 @@ public class MainActivity extends Activity {
         scheduleControls.addView(week);
         if (teacherMode) {
             LinearLayout workspace = new LinearLayout(this);
-            button(workspace, "Учебный кабинет", "Открыть курсы и журнал", () -> showTab(true));
+            button(workspace, "Мои пары", "Моё расписание на неделю", this::showMyTeacherWeek);
             button(workspace, "Моя группа", "Выбрать кураторскую группу", this::chooseGroup);
             scheduleControls.addView(workspace);
         }
@@ -191,13 +196,16 @@ public class MainActivity extends Activity {
             if (!groupId.isEmpty()) requestInitialNotifications();
             if (state == null) checkForUpdates(false);
         }
-        if (state != null && state.getBoolean("reopenPaletteSettings")) showSettings();
+        if (state != null && state.getBoolean("reopenAppearanceSettings")) showSettings();
+        else if (teacherMode && (state == null || !state.getBoolean("teacherMode") || state.getBoolean("showMyTeacherWeek"))) showMyTeacherWeek();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putLong("date", date.getTimeInMillis());
         state.putBoolean("gradesVisible", gradesVisible);
-        state.putBoolean("reopenPaletteSettings", reopenPaletteSettings);
+        state.putBoolean("showMyTeacherWeek", myTeacherWeekVisible);
+        state.putBoolean("teacherMode", teacherMode);
+        state.putBoolean("reopenAppearanceSettings", reopenAppearanceSettings);
         state.putBoolean("installPermissionPending", installPermissionPending);
         super.onSaveInstanceState(state);
     }
@@ -373,7 +381,7 @@ public class MainActivity extends Activity {
         String updateLabel = availableUpdate == null ? "Обновление приложения" : "Обновить до " + availableUpdate.version;
         String[] labels = {"Расписание", teacherMode ? "Учебный кабинет" : "Оценки", teacherMode ? "Группа куратора" : "Группа", "Преподаватели", "Обновить расписание", updateLabel,
             dark ? "Светлая тема" : "Тёмная тема", "Настройки", "Поддержка", "Отзывы"};
-        Runnable[] actions = {() -> showTab(false), () -> showTab(true), this::chooseGroup, () -> showTeachers(new Date(), null), () -> {
+        Runnable[] actions = {() -> { if (teacherMode) showMyTeacherWeek(); else showTab(false); }, () -> showTab(true), this::chooseGroup, () -> showTeachers(new Date(), null), () -> {
             if (auxiliaryPage != null) showTab(false);
             if (gradesVisible && teacherMode && webVisible) grades.reload();
             else if (gradesVisible) loadJournal(journalUrl);
@@ -510,11 +518,25 @@ public class MainActivity extends Activity {
                 Button option = button(row, palettes[j], "Цветовая гамма " + palettes[j], () -> {
                     if (choice == palette) return;
                     getPreferences(MODE_PRIVATE).edit().putInt("palette", choice).apply();
-                    reopenPaletteSettings = true;
+                    reopenAppearanceSettings = true;
                     recreate();
                 });
                 option.setSelected(choice == palette);
             }
+        }
+
+        LinearLayout size = settingsPanel(options, "Размер интерфейса");
+        LinearLayout sizes = new LinearLayout(this);
+        size.addView(sizes);
+        for (int level = 1; level <= 3; level++) {
+            int choice = level;
+            Button option = button(sizes, level + "×", "Размер интерфейса " + level, () -> {
+                if (choice == interfaceSize) return;
+                getPreferences(MODE_PRIVATE).edit().putInt("interfaceSize", choice).apply();
+                reopenAppearanceSettings = true;
+                recreate();
+            });
+            option.setSelected(choice == interfaceSize);
         }
 
         LinearLayout alerts = settingsPanel(options, "Уведомления");
@@ -528,7 +550,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < keys.length; i++) {
             Switch toggle = new Switch(this);
             toggle.setText(names[i]);
-            toggle.setTextSize(15);
+            toggle.setTextSize(15 * interfaceScale);
             toggle.setTextColor(ink);
             toggle.setThumbTintList(thumb);
             toggle.setTrackTintList(track);
@@ -630,7 +652,7 @@ public class MainActivity extends Activity {
                     choices.get(index).setSelected(values[index] == minutes);
                 }
             });
-            choice.setTextSize(12);
+            choice.setTextSize(12 * interfaceScale);
             choice.setSelected(selected[0] == minutes);
             choices.add(choice);
         }
@@ -991,22 +1013,33 @@ public class MainActivity extends Activity {
         }
         root.removeView(auxiliaryPage);
         auxiliaryPage = null;
+        myTeacherWeekVisible = false;
         backButton.setVisibility(View.GONE);
     }
 
+    private void showMyTeacherWeek() {
+        String id = getPreferences(MODE_PRIVATE).getString("myTeacherId", null);
+        showTeachers(new Date(), id, true, null);
+    }
+
     private void showTeachers(Date date, String selectedId) {
+        showTeachers(date, selectedId, false, null);
+    }
+
+    private void showTeachers(Date date, String selectedId, boolean personal, TeacherTimetable.Week initial) {
         LinearLayout page = column();
         page.setPadding(dp(16), dp(12), dp(16), 0);
         page.setFocusableInTouchMode(true);
-        showAuxiliary("Преподаватели", page);
+        showAuxiliary(personal ? (selectedId == null ? "Выбери себя" : "Мои пары") : "Преподаватели", page);
+        myTeacherWeekVisible = personal;
         LinearLayout navigation = new LinearLayout(this);
-        button(navigation, "‹", "Предыдущая неделя", () -> moveTeacherWeek(date, -1, selectedId));
-        button(navigation, "Эта неделя", "Текущая неделя", () -> showTeachers(new Date(), selectedId));
-        button(navigation, "›", "Следующая неделя", () -> moveTeacherWeek(date, 1, selectedId));
+        button(navigation, "‹", "Предыдущая неделя", () -> moveTeacherWeek(date, -1, selectedId, personal));
+        button(navigation, "Эта неделя", "Текущая неделя", () -> showTeachers(new Date(), selectedId, personal, null));
+        button(navigation, "›", "Следующая неделя", () -> moveTeacherWeek(date, 1, selectedId, personal));
         page.addView(navigation);
         if (selectedId != null) {
             LinearLayout listAction = new LinearLayout(this);
-            button(listAction, "К списку", "Список преподавателей", () -> showTeachers(date, null));
+            button(listAction, personal ? "Сменить преподавателя" : "К списку", "Список преподавателей", () -> showTeachers(date, null, personal, null));
             page.addView(listAction);
         }
         Calendar monday = Calendar.getInstance(zone);
@@ -1031,13 +1064,13 @@ public class MainActivity extends Activity {
         list.addView(results);
         page.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         page.requestFocus();
-        TeacherTimetable.Week saved = TeacherTimetable.cached(this, date);
+        TeacherTimetable.Week saved = initial != null ? initial : TeacherTimetable.cached(this, date);
         java.util.concurrent.atomic.AtomicReference<TeacherTimetable.Week> displayed =
             new java.util.concurrent.atomic.AtomicReference<>(saved);
         Runnable render = () -> {
             TeacherTimetable.Week week = displayed.get();
             if (week == null) return;
-            if (selectedId == null) renderTeachers(results, week, date, filter.getText().toString());
+            if (selectedId == null) renderTeachers(results, week, date, filter.getText().toString(), personal);
             else renderTeacherWeek(results, week, selectedId);
         };
         if (selectedId == null) {
@@ -1049,7 +1082,7 @@ public class MainActivity extends Activity {
         }
         if (saved != null) {
             render.run();
-            if (selectedId != null) return;
+            if (initial != null) return;
         } else {
             results.addView(label("Загружаю расписание преподавателей…", 15, muted, false));
         }
@@ -1068,21 +1101,21 @@ public class MainActivity extends Activity {
                     results.removeAllViews();
                     results.addView(label("Не удалось загрузить расписание преподавателей", 17, ink, true));
                     LinearLayout retry = new LinearLayout(this);
-                    button(retry, "Повторить", "Повторить загрузку", () -> showTeachers(date, selectedId));
+                    button(retry, "Повторить", "Повторить загрузку", () -> showTeachers(date, selectedId, personal, null));
                     results.addView(retry);
                 });
             }
         }).start();
     }
 
-    private void moveTeacherWeek(Date date, int direction, String selectedId) {
+    private void moveTeacherWeek(Date date, int direction, String selectedId, boolean personal) {
         Calendar requested = Calendar.getInstance(zone);
         requested.setTime(date);
         requested.add(Calendar.DAY_OF_YEAR, direction * 7);
-        showTeachers(requested.getTime(), selectedId);
+        showTeachers(requested.getTime(), selectedId, personal, null);
     }
 
-    private void renderTeachers(LinearLayout results, TeacherTimetable.Week week, Date date, String query) {
+    private void renderTeachers(LinearLayout results, TeacherTimetable.Week week, Date date, String query, boolean personal) {
         results.removeAllViews();
         String filter = groupQuery(query);
         Map<String, Integer> counts = new HashMap<>();
@@ -1099,7 +1132,10 @@ public class MainActivity extends Activity {
             row.setOnClickListener(v -> {
                 getSystemService(android.view.inputmethod.InputMethodManager.class)
                     .hideSoftInputFromWindow(v.getWindowToken(), 0);
-                showTeachers(date, teacher.id);
+                if (personal) {
+                    getPreferences(MODE_PRIVATE).edit().putString("myTeacherId", teacher.id).apply();
+                }
+                showTeachers(date, teacher.id, personal, week);
             });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
             params.bottomMargin = dp(7);
@@ -1539,7 +1575,7 @@ public class MainActivity extends Activity {
     private TextView label(String value, int size, int color, boolean bold) {
         TextView view = new TextView(this);
         view.setText(value);
-        view.setTextSize(size);
+        view.setTextSize(size * interfaceScale);
         view.setTextColor(color);
         if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return view;
@@ -1592,6 +1628,6 @@ public class MainActivity extends Activity {
     }
 
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return Math.round(value * interfaceScale * getResources().getDisplayMetrics().density);
     }
 }
