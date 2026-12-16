@@ -96,8 +96,7 @@ public class MainActivity extends Activity {
     private TextView screenTitle;
     private boolean teacherMode;
     private boolean myTeacherWeekVisible;
-    private Date personalWeekDate;
-    private String personalWeekTeacher;
+    private Button myPairsButton, myGroupButton;
     private boolean teacherPageFailed;
     private String displayedSchedule;
     private final Runnable periodicSync = new Runnable() {
@@ -160,8 +159,8 @@ public class MainActivity extends Activity {
         scheduleControls.addView(week);
         if (teacherMode) {
             LinearLayout workspace = new LinearLayout(this);
-            button(workspace, "Мои пары", "Моё расписание на неделю", this::showMyTeacherWeek);
-            button(workspace, "Моя группа", "Выбрать кураторскую группу", this::chooseGroup);
+            myPairsButton = button(workspace, "Мои пары", "Моё расписание на неделю", this::showMyTeacherWeek);
+            myGroupButton = button(workspace, "Моя группа", "Расписание кураторской группы", this::openCuratorGroup);
             scheduleControls.addView(workspace);
         }
         LinearLayout period = new LinearLayout(this);
@@ -172,10 +171,10 @@ public class MainActivity extends Activity {
         scheduleControls.addView(period);
         LinearLayout nav = new LinearLayout(this);
         button(nav, "‹", "Предыдущая неделя", () -> move(-1));
-        button(nav, "Сегодня", "Текущая неделя", () -> { date.setTimeInMillis(System.currentTimeMillis()); load(); });
+        button(nav, "Эта неделя", "Текущая неделя", () -> { date.setTimeInMillis(System.currentTimeMillis()); load(); });
         button(nav, "›", "Следующая неделя", () -> move(1));
         scheduleControls.addView(nav);
-        nav.setVisibility(dayOnly ? View.GONE : View.VISIBLE);
+        nav.setVisibility(dayOnly && !teacherMode ? View.GONE : View.VISIBLE);
         weekNav = nav;
         root.addView(header);
         scroll = new ScrollView(this);
@@ -383,9 +382,11 @@ public class MainActivity extends Activity {
         String updateLabel = availableUpdate == null ? "Обновление приложения" : "Обновить до " + availableUpdate.version;
         String[] labels = {"Расписание", teacherMode ? "Учебный кабинет" : "Оценки", teacherMode ? "Группа куратора" : "Группа", "Преподаватели", "Обновить расписание", updateLabel,
             dark ? "Светлая тема" : "Тёмная тема", "Настройки", "Поддержка", "Отзывы"};
-        Runnable[] actions = {() -> { if (teacherMode) showMyTeacherWeek(); else showTab(false); }, () -> showTab(true), () -> { if (teacherMode && !groupId.isEmpty()) showGroupSchedule(); else chooseGroup(); }, () -> showTeachers(new Date(), null), () -> {
-            if (myTeacherWeekVisible) {
-                showTeachers(personalWeekDate, personalWeekTeacher, true, null);
+        Runnable[] actions = {() -> { if (teacherMode) showMyTeacherWeek(); else showTab(false); }, () -> showTab(true), this::chooseGroup, () -> showTeachers(new Date(), null), () -> {
+            if (myTeacherWeekVisible && !gradesVisible) {
+                showMainTab(false);
+                screenTitle.setText("Мои пары");
+                loadPersonalSchedule(null, true);
                 return;
             }
             if (auxiliaryPage != null) showGroupSchedule();
@@ -716,7 +717,19 @@ public class MainActivity extends Activity {
         showMainTab(showGrades);
     }
 
+    private void openCuratorGroup() {
+        showGroupSchedule();
+        if (groupId.isEmpty()) chooseGroup();
+        else load();
+    }
+
     private void showGroupSchedule() {
+        if (myTeacherWeekVisible) {
+            generation++;
+            syncInFlight = false;
+        }
+        myTeacherWeekVisible = false;
+        updateWorkspaceButtons();
         showMainTab(false);
     }
 
@@ -942,7 +955,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (myTeacherWeekVisible) super.onBackPressed();
+        if (myTeacherWeekVisible && auxiliaryPage != null) showMyTeacherWeek();
+        else if (myTeacherWeekVisible && !gradesVisible) super.onBackPressed();
         else if (auxiliaryPage != null) showTab(false);
         else if (gradesVisible && teacherMode) {
             if (grades.canGoBack()) grades.goBack();
@@ -989,12 +1003,18 @@ public class MainActivity extends Activity {
         getPreferences(MODE_PRIVATE).edit().putBoolean("dayOnly", today).apply();
         dayMode.setSelected(today);
         weekMode.setSelected(!today);
-        weekNav.setVisibility(today ? View.GONE : View.VISIBLE);
+        weekNav.setVisibility(today && !teacherMode ? View.GONE : View.VISIBLE);
         date.setTimeInMillis(System.currentTimeMillis());
         load();
     }
 
     private void move(int direction) {
+        if (teacherMode && dayOnly) {
+            dayOnly = false;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("dayOnly", false).apply();
+            dayMode.setSelected(false);
+            weekMode.setSelected(true);
+        }
         this.direction = direction;
         date.add(Calendar.DAY_OF_YEAR, direction * 7);
         load();
@@ -1032,13 +1052,76 @@ public class MainActivity extends Activity {
         }
         root.removeView(auxiliaryPage);
         auxiliaryPage = null;
-        myTeacherWeekVisible = false;
+
         backButton.setVisibility(View.GONE);
     }
 
+    private void updateWorkspaceButtons() {
+        if (!teacherMode) return;
+        myPairsButton.setSelected(myTeacherWeekVisible);
+        myGroupButton.setSelected(!myTeacherWeekVisible);
+    }
+
     private void showMyTeacherWeek() {
-        String id = getPreferences(MODE_PRIVATE).getString("myTeacherId", null);
-        showTeachers(new Date(), id, true, null);
+        showMyTeacherWeek(null);
+    }
+
+    private void showMyTeacherWeek(TeacherTimetable.Week initial) {
+        myTeacherWeekVisible = true;
+        updateWorkspaceButtons();
+        showMainTab(false);
+        screenTitle.setText("Мои пары");
+        loadPersonalSchedule(initial, false);
+    }
+
+    private void loadPersonalSchedule(TeacherTimetable.Week initial, boolean force) {
+        String id = getPreferences(MODE_PRIVATE).getString("myTeacherId", "");
+        String name = getPreferences(MODE_PRIVATE).getString("myTeacherName", "");
+        if (dayOnly) date.setTimeInMillis(System.currentTimeMillis());
+        Date requested = date.getTime();
+        Calendar monday = (Calendar) date.clone();
+        monday.add(Calendar.DAY_OF_YEAR, -((monday.get(Calendar.DAY_OF_WEEK) + 5) % 7));
+        String start = format("d MMM", monday.getTime());
+        monday.add(Calendar.DAY_OF_YEAR, 6);
+        String range = start + " – " + format("d MMM yyyy", monday.getTime());
+        week.setText(name.isEmpty() ? range : name + "  ·  " + range);
+        int request = ++generation;
+        syncInFlight = false;
+        displayedSchedule = null;
+        lessonHighlights.clear();
+        dayHeadings.clear();
+        days.removeAllViews();
+        scroll.scrollTo(0, 0);
+        if (id.isEmpty()) {
+            showTeachers(requested, null, true, null);
+            return;
+        }
+        TeacherTimetable.Week cached = initial != null ? initial : TeacherTimetable.cached(this, requested);
+        String filterDay = dayOnly ? format("yyyy.MM.dd", requested) : null;
+        if (cached != null) {
+            renderTeacherWeek(days, cached, id, filterDay);
+            if (!force) return;
+        } else {
+            days.addView(label("Загружаю расписание…", 16, muted, false));
+        }
+        new Thread(() -> {
+            try {
+                TeacherTimetable.Week fresh = TeacherTimetable.load(getApplicationContext(), requested);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || request != generation || !myTeacherWeekVisible) return;
+                    if (cached == null || fresh.failedGroups == 0) {
+                        lessonHighlights.clear();
+                        renderTeacherWeek(days, fresh, id, filterDay);
+                    }
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (isDestroyed() || request != generation || !myTeacherWeekVisible || cached != null) return;
+                    days.removeAllViews();
+                    days.addView(label("Не удалось загрузить расписание преподавателя", 16, muted, false));
+                });
+            }
+        }).start();
     }
 
     private void showTeachers(Date date, String selectedId) {
@@ -1050,17 +1133,16 @@ public class MainActivity extends Activity {
         page.setPadding(dp(16), dp(12), dp(16), 0);
         page.setFocusableInTouchMode(true);
         showAuxiliary(personal ? (selectedId == null ? "Выбери себя" : "Мои пары") : "Преподаватели", page);
-        myTeacherWeekVisible = personal;
         if (personal) {
-            personalWeekDate = date;
-            personalWeekTeacher = selectedId;
+            scheduleControls.setVisibility(View.VISIBLE);
             backButton.setVisibility(View.GONE);
+            updateWorkspaceButtons();
         }
         LinearLayout navigation = new LinearLayout(this);
         button(navigation, "‹", "Предыдущая неделя", () -> moveTeacherWeek(date, -1, selectedId, personal));
         button(navigation, "Эта неделя", "Текущая неделя", () -> showTeachers(new Date(), selectedId, personal, null));
         button(navigation, "›", "Следующая неделя", () -> moveTeacherWeek(date, 1, selectedId, personal));
-        page.addView(navigation);
+        if (!personal) page.addView(navigation);
         if (selectedId != null) {
             LinearLayout listAction = new LinearLayout(this);
             button(listAction, personal ? "Сменить преподавателя" : "К списку", "Список преподавателей", () -> showTeachers(date, null, personal, null));
@@ -1071,7 +1153,7 @@ public class MainActivity extends Activity {
         monday.add(Calendar.DAY_OF_YEAR, -((monday.get(Calendar.DAY_OF_WEEK) + 5) % 7));
         TextView range = label("Неделя с " + format("d MMMM", monday.getTime()), 15, muted, false);
         range.setPadding(dp(3), dp(5), 0, dp(8));
-        page.addView(range);
+        if (!personal) page.addView(range);
         EditText filter = new EditText(this);
         if (selectedId == null) {
             filter.setSingleLine();
@@ -1157,7 +1239,11 @@ public class MainActivity extends Activity {
                 getSystemService(android.view.inputmethod.InputMethodManager.class)
                     .hideSoftInputFromWindow(v.getWindowToken(), 0);
                 if (personal) {
-                    getPreferences(MODE_PRIVATE).edit().putString("myTeacherId", teacher.id).apply();
+                    getPreferences(MODE_PRIVATE).edit().putString("myTeacherId", teacher.id)
+                        .putString("myTeacherName", teacher.name).apply();
+                    this.date.setTime(date);
+                    showMyTeacherWeek(week);
+                    return;
                 }
                 showTeachers(date, teacher.id, personal, week);
             });
@@ -1170,6 +1256,10 @@ public class MainActivity extends Activity {
     }
 
     private void renderTeacherWeek(LinearLayout results, TeacherTimetable.Week week, String selectedId) {
+        renderTeacherWeek(results, week, selectedId, null);
+    }
+
+    private void renderTeacherWeek(LinearLayout results, TeacherTimetable.Week week, String selectedId, String filterDay) {
         results.removeAllViews();
         TeacherTimetable.Teacher teacher = null;
         for (TeacherTimetable.Teacher entry : week.teachers) {
@@ -1179,10 +1269,11 @@ public class MainActivity extends Activity {
             }
         }
         if (teacher != null) {
-            results.addView(label(teacher.name, 22, ink, true));
+            if (results != days) results.addView(label(teacher.name, 22, ink, true));
             String previous = "";
             for (JSONObject item : teacher.lessons) {
                 String day = item.optString("date");
+                if (filterDay != null && !filterDay.equals(day)) continue;
                 if (!day.equals(previous)) {
                     TextView title = label(day, 16, accent, true);
                     title.setPadding(dp(3), dp(12), 0, 0);
@@ -1192,6 +1283,7 @@ public class MainActivity extends Activity {
                 addCard(results, item, day, item.optString("replacementOf", null),
                     item.optString("previousRooms"), false);
             }
+            if (previous.isEmpty()) results.addView(label("На выбранный день пар нет", 17, ink, true));
         } else {
             results.addView(label("На этой неделе пар не найдено", 17, ink, true));
         }
@@ -1203,6 +1295,7 @@ public class MainActivity extends Activity {
         page.setPadding(dp(16), dp(16), dp(16), 0);
         page.setFocusableInTouchMode(true);
         showAuxiliary("Группы", page);
+        if (teacherMode) scheduleControls.setVisibility(View.VISIBLE);
         groupSearch = new EditText(this);
         groupSearch.setSingleLine();
         groupSearch.setTextColor(ink);
@@ -1312,11 +1405,12 @@ public class MainActivity extends Activity {
     }
 
     private void load() {
-        loadSchedule(false, false);
+        if (teacherMode && myTeacherWeekVisible) loadPersonalSchedule(null, false);
+        else loadSchedule(false, false);
     }
 
     private void loadSchedule(boolean force, boolean quiet) {
-        if (quiet && syncInFlight) return;
+        if (myTeacherWeekVisible || (quiet && syncInFlight)) return;
         if (groupId.isEmpty()) {
             week.setText("Группа не выбрана");
             days.removeAllViews();
