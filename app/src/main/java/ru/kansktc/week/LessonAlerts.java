@@ -148,10 +148,25 @@ public final class LessonAlerts extends BroadcastReceiver {
         }
         Set<String> ids = new HashSet<>();
         Set<String> delivered = preferences.getStringSet("deliveredLessons", Collections.emptySet());
-        if (preferences.getBoolean("alertBefore", true)) {
+        boolean firstOnly = preferences.getBoolean("alertFirstOnly", false);
+        if (firstOnly || preferences.getBoolean("alertBefore", true)) {
+            Collection<Slot> candidates = slots.values();
+            if (firstOnly) {
+                Map<String, Slot> firstByDay = new HashMap<>();
+                for (Slot slot : slots.values()) {
+                    long start = startsAt(slot.date, slot.start);
+                    if (start <= 0) continue;
+                    Slot previous = firstByDay.get(slot.date);
+                    if (previous == null || start < startsAt(previous.date, previous.start)
+                            || (start == startsAt(previous.date, previous.start) && slot.key.compareTo(previous.key) < 0)) {
+                        firstByDay.put(slot.date, slot);
+                    }
+                }
+                candidates = firstByDay.values();
+            }
             int lead = preferences.getInt("leadMinutes", 5);
             long now = System.currentTimeMillis();
-            for (Slot slot : slots.values()) {
+            for (Slot slot : candidates) {
                 if (slot.start == null) continue;
                 long start = startsAt(slot.date, slot.start);
                 long trigger = start - lead * 60_000L;
@@ -203,7 +218,7 @@ public final class LessonAlerts extends BroadcastReceiver {
             return;
         }
         SharedPreferences settings = ScheduleStore.settings(context);
-        if (!settings.getBoolean("alertBefore", true)
+        if ((!settings.getBoolean("alertBefore", true) && !settings.getBoolean("alertFirstOnly", false))
                 || !settings.getString("groupId", "").equals(intent.getStringExtra("group"))
                 || intent.getLongExtra("start", 0) <= System.currentTimeMillis()) return;
         long start = intent.getLongExtra("start", 0);

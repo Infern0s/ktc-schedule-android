@@ -548,7 +548,7 @@ public class MainActivity extends Activity {
 
         LinearLayout alerts = settingsPanel(options, "Уведомления");
         String[] keys = {"alertBefore", "alertCancelled", "alertAdded", "alertChanged"};
-        String[] names = {"Перед началом пары", "Об отмене", "О новой паре", "О замене и изменениях"};
+        String[] names = {"Перед началом каждой пары", "Об отмене", "О новой паре", "О замене и изменениях"};
         Switch[] toggles = new Switch[keys.length];
         ColorStateList thumb = new ColorStateList(new int[][]{
             {android.R.attr.state_checked}, {}}, new int[]{accent, muted});
@@ -566,18 +566,36 @@ public class MainActivity extends Activity {
             alerts.addView(toggle);
             toggles[i] = toggle;
         }
+        Switch firstOnly = new Switch(this);
+        firstOnly.setText("Только перед первой парой");
+        firstOnly.setTextSize(15 * interfaceScale);
+        firstOnly.setTextColor(ink);
+        firstOnly.setThumbTintList(thumb);
+        firstOnly.setTrackTintList(track);
+        firstOnly.setMinHeight(dp(46));
+        firstOnly.setChecked(settings.getBoolean("alertFirstOnly", false));
+        if (firstOnly.isChecked()) toggles[0].setChecked(false);
+        alerts.addView(firstOnly, 2);
         LinearLayout reminderModes = new LinearLayout(this);
         alerts.addView(reminderModes);
-        Button beforeOnly = button(reminderModes, "Только перед парой",
+        Button beforeOnly = button(reminderModes, "Только напоминания",
             "Оставить только напоминания о начале пары", () -> {
-                toggles[0].setChecked(true);
+                if (!firstOnly.isChecked()) toggles[0].setChecked(true);
                 for (int j = 1; j < toggles.length; j++) toggles[j].setChecked(false);
             });
-        Runnable updateReminderMode = () -> beforeOnly.setSelected(toggles[0].isChecked()
+        Runnable updateReminderMode = () -> beforeOnly.setSelected((toggles[0].isChecked() || firstOnly.isChecked())
             && !toggles[1].isChecked() && !toggles[2].isChecked() && !toggles[3].isChecked());
         for (Switch toggle : toggles) {
             toggle.setOnCheckedChangeListener((view, checked) -> updateReminderMode.run());
         }
+        firstOnly.setOnCheckedChangeListener((view, checked) -> {
+            if (checked) toggles[0].setChecked(false);
+            updateReminderMode.run();
+        });
+        toggles[0].setOnCheckedChangeListener((view, checked) -> {
+            if (checked) firstOnly.setChecked(false);
+            updateReminderMode.run();
+        });
         updateReminderMode.run();
 
         int[] lead = {settings.getInt("leadMinutes", 5)};
@@ -605,7 +623,8 @@ public class MainActivity extends Activity {
         button(actions, "Отмена", "Вернуться без сохранения", () -> showTab(false));
         Button save = button(actions, "Сохранить", "Сохранить настройки", () -> {
             android.content.SharedPreferences.Editor edit = settings.edit();
-            boolean anyEnabled = false;
+            boolean anyEnabled = firstOnly.isChecked();
+            edit.putBoolean("alertFirstOnly", firstOnly.isChecked());
             for (int i = 0; i < keys.length; i++) {
                 edit.putBoolean(keys[i], toggles[i].isChecked());
                 anyEnabled |= toggles[i].isChecked();
