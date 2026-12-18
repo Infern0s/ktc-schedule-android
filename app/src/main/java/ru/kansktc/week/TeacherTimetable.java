@@ -51,7 +51,18 @@ final class TeacherTimetable {
         }
     }
 
+    static long cachedAt(Context context, Date date) {
+        return cache(context).getLong(ScheduleStore.weekKey("", date) + ":time", 0);
+    }
+
+    static synchronized void refresh(Context context, Date date) throws Exception {
+        long age = System.currentTimeMillis() - cachedAt(context, date);
+        int minutes = Math.max(15, ScheduleStore.settings(context).getInt("syncMinutes", 5));
+        if (age < 0 || age >= minutes * 60_000L) load(context, date);
+    }
+
     static synchronized Week load(Context context, Date date) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         String key = ScheduleStore.weekKey("", date);
         JSONArray groups = ScheduleStore.request("getGroups", "");
         ExecutorService workers = Executors.newFixedThreadPool(5);
@@ -82,6 +93,7 @@ final class TeacherTimetable {
         } finally {
             workers.shutdownNow();
         }
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         if (requests.isEmpty() || failed == requests.size()) throw new IOException("Teacher schedule unavailable");
         List<Teacher> sorted = new ArrayList<>(teachers.values());
         Collections.sort(sorted, (a, b) -> a.name.compareToIgnoreCase(b.name));
@@ -101,7 +113,8 @@ final class TeacherTimetable {
                 entry.put("lessons", new JSONArray(teacher.lessons));
                 entries.put(entry);
             }
-            cache(context).edit().putString(key, entries.toString()).apply();
+            cache(context).edit().putString(key, entries.toString())
+                .putLong(key + ":time", System.currentTimeMillis()).apply();
         }
         return result;
     }

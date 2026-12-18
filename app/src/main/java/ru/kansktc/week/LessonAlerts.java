@@ -34,22 +34,50 @@ public final class LessonAlerts extends BroadcastReceiver {
     }
 
     public static final class BackgroundSync extends JobService {
+        private Thread worker;
+
         @Override public boolean onStartJob(JobParameters params) {
-            new Thread(() -> {
+            worker = new Thread(() -> {
+                Date now = new Date();
+                Set<String> groups = new LinkedHashSet<>();
+                groups.add(ScheduleStore.activeGroup(this));
+                groups.add(ScheduleStore.groupId(this, false));
+                groups.add(ScheduleStore.groupId(this, true));
                 try {
-                    String group = ScheduleStore.settings(this).getString("groupId", "");
-                    if (!group.isEmpty()) ScheduleStore.sync(this, group, new Date(), false);
+                    for (String group : groups) {
+                        if (Thread.currentThread().isInterrupted()) return;
+                        if (group.isEmpty()) continue;
+                        try {
+                            ScheduleStore.sync(this, group, now, false);
+                        } catch (Exception ignored) {
+                            // Refresh the other schedules even if this group is unavailable.
+                        }
+                    }
+                    if (!Thread.currentThread().isInterrupted()) {
+                        TeacherTimetable.refresh(this, now);
+                    }
                 } catch (Exception ignored) {
-                    // Keep the cached schedule when the college server is unavailable.
+                    // Keep the last complete teacher week when the college server is unavailable.
                 } finally {
-                    jobFinished(params, false);
+                    Thread completed = Thread.currentThread();
+                    new android.os.Handler(getMainLooper()).post(() -> {
+                        if (worker == completed) {
+                            worker = null;
+                            jobFinished(params, false);
+                        }
+                    });
                 }
-            }).start();
+            }, "ktc-background-sync");
+            worker.start();
             return true;
         }
 
         @Override public boolean onStopJob(JobParameters params) {
-            return false;
+            if (worker != null) {
+                worker.interrupt();
+                worker = null;
+            }
+            return true;
         }
     }
 
@@ -129,13 +157,13 @@ public final class LessonAlerts extends BroadcastReceiver {
             }
         }
         synchronized (ALARM_LOCK) {
-            if (group.equals(preferences.getString("groupId", ""))) reschedule(context, group, next);
+            if (group.equals(ScheduleStore.activeGroup(context))) reschedule(context, group, next);
         }
     }
 
     static void refreshReminders(Context context) {
         synchronized (ALARM_LOCK) {
-            String group = ScheduleStore.settings(context).getString("groupId", "");
+            String group = ScheduleStore.activeGroup(context);
             reschedule(context, group, slots(ScheduleStore.cached(context, ScheduleStore.weekKey(group, new Date()))));
         }
     }
@@ -219,7 +247,7 @@ public final class LessonAlerts extends BroadcastReceiver {
         }
         SharedPreferences settings = ScheduleStore.settings(context);
         if ((!settings.getBoolean("alertBefore", true) && !settings.getBoolean("alertFirstOnly", false))
-                || !settings.getString("groupId", "").equals(intent.getStringExtra("group"))
+                || !ScheduleStore.activeGroup(context).equals(intent.getStringExtra("group"))
                 || intent.getLongExtra("start", 0) <= System.currentTimeMillis()) return;
         long start = intent.getLongExtra("start", 0);
         String id = intent.getData().getLastPathSegment();

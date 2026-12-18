@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     private static final PathInterpolator ENTER = new PathInterpolator(0.2f, 0f, 0f, 1f);
     private boolean dark;
     private int palette;
+    private static final int MONOCHROME = 4;
     private int interfaceSize;
     private float interfaceScale = 1f;
     private boolean reopenAppearanceSettings;
@@ -96,19 +97,21 @@ public class MainActivity extends Activity {
     private TextView screenTitle;
     private boolean teacherMode;
     private boolean myTeacherWeekVisible;
+    private long personalScheduleCachedAt;
     private Button myPairsButton, myGroupButton;
     private boolean teacherPageFailed;
     private String displayedSchedule;
     private final Runnable periodicSync = new Runnable() {
         @Override public void run() {
-            if (foreground && !groupId.isEmpty()) loadSchedule(false, true);
+            if (foreground) showUpdatedSchedule();
             queueSync();
         }
     };
 
     @Override public void onCreate(Bundle state) {
         int nightMode = getResources().getConfiguration().uiMode & 0x30;
-        dark = getPreferences(MODE_PRIVATE).getBoolean("darkTheme", nightMode == 0x20);
+        int theme = themeChoice();
+        dark = theme == 2 || (theme == 0 && nightMode == 0x20);
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
@@ -185,20 +188,34 @@ public class MainActivity extends Activity {
         scroll.addView(days);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
-        groupId = getPreferences(MODE_PRIVATE).getString("groupId", "");
-        groupName = getPreferences(MODE_PRIVATE).getString("groupName", "");
+        groupId = ScheduleStore.groupId(this, teacherMode);
+        groupName = ScheduleStore.groupName(this, teacherMode);
         load();
         LessonAlerts.scheduleSync(this);
         LessonAlerts.refreshReminders(this);
-        if (state != null && state.getBoolean("gradesVisible")) showTab(true);
         installPermissionPending = state != null && state.getBoolean("installPermissionPending");
         if (!getPreferences(MODE_PRIVATE).contains("workspaceRole")) showRolePicker(true);
         else {
             if (!groupId.isEmpty()) requestInitialNotifications();
-            if (state == null) checkForUpdates(false);
+            if (state == null && !showReleaseNotes()) checkForUpdates(false);
         }
         if (state != null && state.getBoolean("reopenAppearanceSettings")) showSettings();
         else if (teacherMode && (state == null || !state.getBoolean("teacherMode") || state.getBoolean("showMyTeacherWeek"))) showMyTeacherWeek();
+    }
+
+    private boolean showReleaseNotes() {
+        android.content.SharedPreferences settings = getPreferences(MODE_PRIVATE);
+        String key = "whatsNewSeen467";
+        if (settings.getBoolean(key, false)) return false;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Что нового в 4.6.7")
+            .setMessage("• Исправлены ошибки загрузки расписания.\n"
+                + "• Обновлены интерфейс и меню.\n"
+                + "• Добавлена чёрно-белая цветовая гамма.")
+            .setPositiveButton("Понятно", null)
+            .setOnDismissListener(dialog -> settings.edit().putBoolean(key, true).apply())
+            .show();
+        return true;
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -347,7 +364,8 @@ public class MainActivity extends Activity {
             }
         };
         panel.setBackground(glass(paletteColor(0xff344f75), paletteColor(0xff192940)));
-        panel.addView(body);
+        panel.setFillViewport(false);
+        panel.addView(body, new ScrollView.LayoutParams(-1, -2));
         class AnimatedMenu extends android.app.Dialog {
             private boolean closing;
 
@@ -380,38 +398,13 @@ public class MainActivity extends Activity {
         AnimatedMenu menu = new AnimatedMenu();
         body.setPadding(dp(16), dp(10), dp(16), dp(12));
         String updateLabel = availableUpdate == null ? "Обновление приложения" : "Обновить до " + availableUpdate.version;
-        String[] labels = {"Расписание", teacherMode ? "Учебный кабинет" : "Оценки", teacherMode ? "Группа куратора" : "Группа", "Преподаватели", "Обновить расписание", updateLabel,
-            dark ? "Светлая тема" : "Тёмная тема", "Настройки", "Поддержка", "Отзывы"};
-        Runnable[] actions = {() -> { if (teacherMode) showMyTeacherWeek(); else showTab(false); }, () -> showTab(true), this::chooseGroup, () -> showTeachers(new Date(), null), () -> {
-            if (myTeacherWeekVisible && !gradesVisible) {
-                showMainTab(false);
-                screenTitle.setText("Мои пары");
-                loadPersonalSchedule(null, true);
-                return;
-            }
-            if (auxiliaryPage != null) showGroupSchedule();
-            if (gradesVisible && teacherMode && webVisible) grades.reload();
-            else if (gradesVisible) loadJournal(journalUrl);
-            else loadSchedule(true, true);
-        }, () -> checkForUpdates(true), () -> {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("darkTheme", !dark).apply();
-            recreate();
-        }, this::showSettings, () -> openContactPanel("Поддержка", "Пары КТК — поддержка"),
-            () -> openContactPanel("Отзывы", "Пары КТК — отзыв")};
-        for (int i = 0; i < labels.length; i++) {
-            Button item = new Button(this);
-            item.setAllCaps(false);
-            item.setText(labels[i]);
-            item.setSelected(availableUpdate != null && labels[i].equals(updateLabel));
-            styleButton(item);
-            item.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            item.setPadding(dp(16), 0, dp(16), 0);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            params.topMargin = dp(6);
-            body.addView(item, params);
-            Runnable action = actions[i];
-            item.setOnClickListener(view -> menu.close(action));
-        }
+        addMenuItem(body, "Расписание", false, () -> menu.close(() -> showTab(false)));
+        addMenuItem(body, teacherMode ? "Группа куратора" : "Группа", false, () -> menu.close(this::chooseGroup));
+        addMenuItem(body, "Преподаватели", false, () -> menu.close(() -> showTeachers(new Date(), null)));
+        addMenuItem(body, "Обновить расписание", false, () -> menu.close(this::refreshScheduleFromMenu));
+        addMenuItem(body, updateLabel, availableUpdate != null, () -> menu.close(() -> checkForUpdates(true)));
+        addMenuItem(body, "Настройки", false, () -> menu.close(this::showSettings));
+        addMenuItem(body, "Отзывы", false, () -> menu.close(() -> openContactPanel("Отзывы", "Пары КТК — отзыв")));
         panel.setAlpha(0f);
         panel.setScaleX(0.96f);
         panel.setScaleY(0.78f);
@@ -453,6 +446,30 @@ public class MainActivity extends Activity {
                     .setStartDelay(30 + i * 30L).setDuration(230).setInterpolator(ENTER).start();
             }
         });
+    }
+
+    private void addMenuItem(LinearLayout body, String label, boolean selected, Runnable action) {
+        Button item = new Button(this);
+        item.setAllCaps(false);
+        item.setText(label);
+        item.setSelected(selected);
+        styleButton(item);
+        item.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(6);
+        body.addView(item, params);
+        item.setOnClickListener(view -> action.run());
+    }
+
+    private void refreshScheduleFromMenu() {
+        if (myTeacherWeekVisible) {
+            showMainTab(false);
+            screenTitle.setText("Мои пары");
+            loadPersonalSchedule(null, true);
+            return;
+        }
+        if (auxiliaryPage != null) showGroupSchedule();
+        loadSchedule(true, true);
     }
 
     private void openContactPanel(String title, String subject) {
@@ -501,6 +518,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    private int themeChoice() {
+        android.content.SharedPreferences settings = getPreferences(MODE_PRIVATE);
+        if (!settings.contains("appearance") && settings.contains("darkTheme")) {
+            return settings.getBoolean("darkTheme", false) ? 2 : 1;
+        }
+        return settings.getInt("appearance", 0);
+    }
+
     private void showSettings() {
         android.content.SharedPreferences settings = getPreferences(MODE_PRIVATE);
         LinearLayout page = column();
@@ -515,12 +540,37 @@ public class MainActivity extends Activity {
         LinearLayout roleActions = new LinearLayout(this);
         button(roleActions, "Сменить режим", "Выбрать режим приложения", () -> showRolePicker(false));
         role.addView(roleActions);
+        if (teacherMode) {
+            String name = settings.getString("myTeacherName", "");
+            if (!name.isEmpty()) role.addView(label(name, 15, muted, false));
+            LinearLayout teacherActions = new LinearLayout(this);
+            button(teacherActions, "Сменить преподавателя", "Выбрать себя по фамилии",
+                () -> showTeachers(new Date(), null, true, null));
+            role.addView(teacherActions);
+        }
+
+        LinearLayout theme = settingsPanel(options, "Тема");
+        LinearLayout themes = new LinearLayout(this);
+        theme.addView(themes);
+        String[] appearances = {"Системная", "Светлая", "Тёмная"};
+        int selectedTheme = themeChoice();
+        for (int i = 0; i < appearances.length; i++) {
+            int choice = i;
+            Button option = button(themes, appearances[i], "Тема: " + appearances[i], () -> {
+                if (choice == selectedTheme) return;
+                settings.edit().putInt("appearance", choice).remove("darkTheme").apply();
+                reopenAppearanceSettings = true;
+                recreate();
+            });
+            option.setSelected(choice == selectedTheme);
+        }
+
         LinearLayout colors = settingsPanel(options, "Цветовая гамма");
-        String[] palettes = {"Синяя", "Бирюзовая", "Фиолетовая", "Янтарная"};
+        String[] palettes = {"Синяя", "Бирюзовая", "Фиолетовая", "Янтарная", "Чёрно-белая"};
         for (int i = 0; i < palettes.length; i += 2) {
             LinearLayout row = new LinearLayout(this);
             colors.addView(row);
-            for (int j = i; j < i + 2; j++) {
+            for (int j = i; j < Math.min(i + 2, palettes.length); j++) {
                 int choice = j;
                 Button option = button(row, palettes[j], "Цветовая гамма " + palettes[j], () -> {
                     if (choice == palette) return;
@@ -553,7 +603,7 @@ public class MainActivity extends Activity {
         ColorStateList thumb = new ColorStateList(new int[][]{
             {android.R.attr.state_checked}, {}}, new int[]{accent, muted});
         ColorStateList track = new ColorStateList(new int[][]{
-            {android.R.attr.state_checked}, {}}, new int[]{paletteColor(0xff446798), 0xff687485});
+            {android.R.attr.state_checked}, {}}, new int[]{paletteColor(0xff446798), monochromeColor(0xff687485)});
         for (int i = 0; i < keys.length; i++) {
             Switch toggle = new Switch(this);
             toggle.setText(names[i]);
@@ -618,6 +668,11 @@ public class MainActivity extends Activity {
             });
             options.addView(exact);
         }
+
+        LinearLayout support = new LinearLayout(this);
+        button(support, "Поддержка", "Открыть контакты поддержки",
+            () -> openContactPanel("Поддержка", "Пары КТК — поддержка"));
+        options.addView(support);
 
         LinearLayout actions = new LinearLayout(this);
         button(actions, "Отмена", "Вернуться без сохранения", () -> showTab(false));
@@ -998,8 +1053,19 @@ public class MainActivity extends Activity {
             LessonAlerts.refreshReminders(this);
         }
         clockUpdate.run();
-        if (!groupId.isEmpty() && !syncInFlight) loadSchedule(false, true);
+        showUpdatedSchedule();
         queueSync();
+    }
+
+    private void showUpdatedSchedule() {
+        if (myTeacherWeekVisible && auxiliaryPage == null && !gradesVisible) {
+            Date visibleDate = dayOnly ? new Date() : date.getTime();
+            if (TeacherTimetable.cachedAt(this, visibleDate) > personalScheduleCachedAt) {
+                loadPersonalSchedule(null, false);
+            }
+        } else if (!groupId.isEmpty() && !syncInFlight) {
+            loadSchedule(false, true);
+        }
     }
 
     @Override protected void onPause() {
@@ -1115,6 +1181,7 @@ public class MainActivity extends Activity {
             showTeachers(requested, null, true, null);
             return;
         }
+        personalScheduleCachedAt = TeacherTimetable.cachedAt(this, requested);
         TeacherTimetable.Week cached = initial != null ? initial : TeacherTimetable.cached(this, requested);
         String filterDay = dayOnly ? format("yyyy.MM.dd", requested) : null;
         if (cached != null) {
@@ -1130,6 +1197,7 @@ public class MainActivity extends Activity {
                     if (isDestroyed() || request != generation || !myTeacherWeekVisible) return;
                     if (cached == null || fresh.failedGroups == 0) {
                         lessonHighlights.clear();
+                        if (fresh.failedGroups == 0) personalScheduleCachedAt = TeacherTimetable.cachedAt(this, requested);
                         renderTeacherWeek(days, fresh, id, filterDay);
                     }
                 });
@@ -1294,7 +1362,7 @@ public class MainActivity extends Activity {
                 String day = item.optString("date");
                 if (filterDay != null && !filterDay.equals(day)) continue;
                 if (!day.equals(previous)) {
-                    TextView title = label(day, 16, accent, true);
+                    TextView title = label(ScheduleStore.dayHeading(day), 16, accent, true);
                     title.setPadding(dp(3), dp(12), 0, 0);
                     results.addView(title);
                     previous = day;
@@ -1396,8 +1464,7 @@ public class MainActivity extends Activity {
             row.setOnClickListener(v -> {
                 groupId = group.optString("id");
                 groupName = name;
-                getPreferences(MODE_PRIVATE).edit().putString("groupId", groupId)
-                    .putString("groupName", groupName).apply();
+                ScheduleStore.selectGroup(this, teacherMode, groupId, groupName);
                 date.setTimeInMillis(System.currentTimeMillis());
                 showGroupSchedule();
                 LessonAlerts.refreshReminders(this);
@@ -1448,7 +1515,7 @@ public class MainActivity extends Activity {
         String start = format("d MMM", monday.getTime());
         monday.add(Calendar.DAY_OF_YEAR, 6);
         String range = start + " – " + format("d MMM yyyy", monday.getTime());
-        week.setText(groupName + "  ·  " + (dayOnly ? format("d MMMM", date.getTime()) : range));
+        week.setText(groupName + "  ·  " + (dayOnly && !teacherMode ? format("d MMMM", date.getTime()) : range));
         String group = groupId;
         Date requested = date.getTime();
         String key = ScheduleStore.weekKey(group, requested);
@@ -1521,7 +1588,7 @@ public class MainActivity extends Activity {
             LinearLayout panel = column();
             panel.setClipChildren(false);
             panel.setPadding(0, dp(4), 0, dp(12));
-            TextView heading = label(day.optString("dayName") + "  ·  " + dayDate, 18, accent, true);
+            TextView heading = label(ScheduleStore.dayHeading(dayDate), 18, accent, true);
             heading.setTag(dayDate);
             heading.setPadding(dp(10), dp(5), dp(10), dp(5));
             dayHeadings.add(heading);
@@ -1598,6 +1665,7 @@ public class MainActivity extends Activity {
                          String original, String previousRooms, boolean highlight) {
         LinearLayout card = column();
         card.setPadding(dp(15), dp(12), dp(15), dp(12));
+        card.setMinimumHeight(dp(82));
         GradientDrawable background = new GradientDrawable();
         background.setColors(new int[]{dark ? paletteColor(0xff223149) : Color.WHITE, surface});
         background.setStroke(dp(1), dark ? paletteColor(0xff34455f) : paletteColor(0xffdce7f5));
@@ -1663,8 +1731,8 @@ public class MainActivity extends Activity {
             }
             for (TextView heading : dayHeadings) {
                 boolean current = today.equals(heading.getTag());
-                String text = heading.getText().toString().replace("  ·  Сегодня", "");
-                heading.setText(current ? text + "  ·  Сегодня" : text);
+                String text = ScheduleStore.dayHeading((String) heading.getTag());
+                heading.setText(current ? text + " · Сегодня" : text);
                 GradientDrawable pill = new GradientDrawable();
                 pill.setCornerRadius(dp(12));
                 pill.setColor(current ? (dark ? paletteColor(0xff243856) : paletteColor(0xffdbe8ff)) : Color.TRANSPARENT);
@@ -1679,9 +1747,9 @@ public class MainActivity extends Activity {
                 && minute >= lesson.start && minute < lesson.end;
             if (active == lesson.active) continue;
             lesson.active = active;
-            lesson.background.setColors(active ? new int[]{dark ? 0xff2a4760 : 0xffeffdf8, dark ? 0xff233d52 : 0xffe0f3ed}
+            lesson.background.setColors(active ? new int[]{monochromeColor(dark ? 0xff2a4760 : 0xffeffdf8), monochromeColor(dark ? 0xff233d52 : 0xffe0f3ed)}
                 : new int[]{dark ? paletteColor(0xff223149) : Color.WHITE, surface});
-            lesson.background.setStroke(dp(1), active ? (dark ? 0xff6dbfa6 : 0xff377e6a)
+            lesson.background.setStroke(dp(1), active ? monochromeColor(dark ? 0xff6dbfa6 : 0xff377e6a)
                 : (dark ? paletteColor(0xff34455f) : paletteColor(0xffdce7f5)));
             lesson.time.setText(active ? lesson.label + "  ·  Идёт сейчас" : lesson.label);
         }
@@ -1692,10 +1760,10 @@ public class MainActivity extends Activity {
             : (dark ? 0xffffb3b3 : 0xff972929);
         int fill = replacement ? (dark ? 0xff49351a : 0xffffeccb)
             : (dark ? 0xff51292f : 0xffffe3e3);
-        TextView badge = label(status, 12, foreground, true);
+        TextView badge = label(status, 12, monochromeColor(foreground), true);
         badge.setPadding(dp(9), dp(3), dp(9), dp(3));
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(fill);
+        shape.setColor(monochromeColor(fill));
         shape.setCornerRadius(dp(14));
         badge.setBackground(shape);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
@@ -1739,12 +1807,19 @@ public class MainActivity extends Activity {
         view.setPadding(dp(7), dp(7), dp(7), dp(7));
         view.setElevation(dp(2));
         android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_selected}, glass(paletteColor(0xff5779b6), paletteColor(0xff304e83)));
-        states.addState(new int[0], glass(paletteColor(0xe0476088), paletteColor(0xe0263a60)));
+        states.addState(new int[]{android.R.attr.state_selected}, buttonShape(paletteColor(0xff48669c)));
+        states.addState(new int[0], buttonShape(paletteColor(dark ? 0xff293c5b : 0xff354c70)));
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x55ffffff), states, null));
     }
 
+    private int monochromeColor(int color) {
+        if (palette != MONOCHROME) return color;
+        int gray = Math.round(0.2126f * Color.red(color) + 0.7152f * Color.green(color) + 0.0722f * Color.blue(color));
+        return Color.argb(Color.alpha(color), gray, gray, gray);
+    }
+
     private int paletteColor(int color) {
+        if (palette == MONOCHROME) return monochromeColor(color);
         if (palette < 1 || palette > 3) return color;
         float[] hsv = new float[3];
         Color.colorToHSV(color, hsv);
@@ -1756,11 +1831,19 @@ public class MainActivity extends Activity {
         return Color.HSVToColor(Color.alpha(color), hsv);
     }
 
+    private GradientDrawable buttonShape(int color) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(13));
+        shape.setStroke(dp(1), monochromeColor(0x60c5daff));
+        return shape;
+    }
+
     private GradientDrawable glass(int top, int bottom) {
         GradientDrawable shape = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{top, bottom});
         shape.setCornerRadius(dp(13));
-        shape.setStroke(dp(1), 0x60c5daff);
+        shape.setStroke(dp(1), monochromeColor(0x60c5daff));
         return shape;
     }
 
